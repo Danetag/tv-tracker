@@ -39,9 +39,9 @@ is a single SQLite file on your computer, and show data comes from [TMDB](https:
 - **Recommendations that learn**: every show you keep, pass on, drop or mark as seen trains a small taste model (genre, language, era, rating, how well known). Recent watching counts more than old history.
 - **Stats**: episodes, time spent, completed shows, monthly and weekday activity, top genres.
 - **Native app** for macOS, Windows and Linux: unwatched-episode badge (macOS dock, Linux launchers), an optional daily "airing today" notification, keyboard shortcuts, remembers its window.
-- **Plex sync**: episodes you finish in Plex are checked off automatically. Sign in with Plex once; no Plex Pass needed.
+- **Plex and Jellyfin sync**: episodes you finish in Plex or Jellyfin are checked off automatically. Sign in once; no Plex Pass needed.
 - **Bring your history**: import your Netflix viewing history as downloaded, or lists from TV Time, Trakt and spreadsheets.
-- **Yours**: JSON backup and restore; your data never leaves your machine except for TMDB lookups (and Plex, if you connect it).
+- **Yours**: JSON backup and restore; your data never leaves your machine except for TMDB lookups (and Plex or Jellyfin, if you connect them).
 - **Scriptable**: a `tvt` command line and an MCP server, so you (or an AI agent) can query, update and import into your library.
 
 | | |
@@ -102,6 +102,17 @@ every episode you finished, dated to when you watched it. The first sync brings 
 - Plex only shares play history with the server owner. On someone else's shared server, sign-in works but sync doesn't.
 - Prefer not to sign in? Use **a server address and token instead** (your `X-Plex-Token`).
 
+## Jellyfin
+
+Settings → Jellyfin: enter your server's address (like `http://192.168.1.20:8096`), your username and password, then
+**Connect**. Like Plex, TV Tracker then reads your played episodes every 15 minutes (and on **Sync now**) and checks
+them off, dated to when you watched them. The first sync brings in everything you've played.
+
+- Shows are matched by the TMDB, TVDB or IMDb ids Jellyfin already has, falling back to the title.
+- Your password goes to your Jellyfin server once. TV Tracker keeps only the sign-in token Jellyfin returns, and
+  **Disconnect** signs it out on the server.
+- Each Jellyfin user has their own plays: connect with the account whose history you want.
+
 ## Importing your history
 
 Settings → **Import a file…** (or the welcome screen, or `tvt import <file>`) takes any of these:
@@ -155,6 +166,7 @@ tvt add "slow horses" --status interested
 tvt calendar --days 14
 tvt recs --limit 10
 tvt plex sync             # check Plex for new plays now
+tvt jellyfin sync         # same for Jellyfin
 tvt export --path backup.json
 tvt help                 # everything else; add --json to any command
 ```
@@ -163,7 +175,7 @@ Output is a table in a terminal and JSON when piped, so it composes with `jq` an
 
 **MCP.** `tvt mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio with 23 tools:
 library, show, up_next, calendar, history, stats, search, recommendations, explore, import_shows, mark_watched,
-set_status, pass, seen, plex, export and more. Point any MCP client at it:
+set_status, pass, seen, plex, jellyfin, export and more. Point any MCP client at it:
 
 ```sh
 claude mcp add tv-tracker -- node /path/to/tv-tracker/cli/tvt.js mcp     # Claude Code
@@ -200,6 +212,7 @@ server/http.js       routing, JSON, static files, and the loopback/Host/JSON sec
 server/importer.js   one importer for every source: resolves shows on TMDB, marks episodes
 server/netflix.js    Netflix viewing-history CSV → import rows
 server/plex.js       Plex sign-in (PIN flow) and play-history sync
+server/jellyfin.js   Jellyfin sign-in and played-episodes sync
 server/recommend.js  recommendation candidates and ranking
 server/taste.js      recommendation taste model
 public/              the UI: vanilla JS, no framework, no build step
@@ -223,9 +236,9 @@ so only confident matches show up. Passing on a show you've already watched? Use
 counts as a show you liked.
 
 **Private.** The server only listens on 127.0.0.1, rejects foreign `Host` headers (DNS rebinding) and requires
-JSON for writes (blocks cross-site form posts). Your TMDB key and Plex token are stored in the local database and
-never sent back to the page. Nothing leaves your computer except TMDB requests and, if you connect it, requests to your
-Plex server and plex.tv.
+JSON for writes (blocks cross-site form posts). Your TMDB key and Plex and Jellyfin tokens are stored in the local database and
+never sent back to the page. Nothing leaves your computer except TMDB requests and, if you connect them, requests to your
+Plex server and plex.tv, and to your Jellyfin server.
 
 Data lives in one `tv.db` file in the app's folder, which the `tvt` CLI finds on its own:
 

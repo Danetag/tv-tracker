@@ -1,6 +1,6 @@
 # Security policy
 
-TV Tracker runs a local server on your computer and stores your TMDB API key, and your Plex token if you connect Plex.
+TV Tracker runs a local server on your computer and stores your TMDB API key, and your Plex or Jellyfin token if you connect them.
 Issues that could expose them, let a website or another device reach that server, or run code are taken seriously.
 
 ## Reporting a vulnerability

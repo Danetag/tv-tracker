@@ -16,6 +16,7 @@ const { route, httpError, num, createServer } = require("./http");
 const { recommendations, remember, seenFeatures, SKIP_GENRES } = require("./recommend");
 const { createImporter, csvRows } = require("./importer");
 const plex = require("./plex");
+const jellyfin = require("./jellyfin");
 
 // First run with a key in .env: move it into the DB so the packaged app has it.
 if (!settings.get("tmdb_api_key") && process.env.TMDB_API_KEY && !process.env.TMDB_API_KEY.includes("paste_your")) {
@@ -473,6 +474,13 @@ route("POST", "/api/plex/connect", async ({ body }) => { const r = await plex.co
 route("POST", "/api/plex/sync", async () => { const r = await plex.syncNow().finally(plexBump); return r; });
 route("DELETE", "/api/plex", () => { const r = plex.disconnect(); plexBump(); return r; });
 
+// ---- Jellyfin (server/jellyfin.js): watched-state sync from a Jellyfin server
+const jellyfinBump = () => sse("jellyfin", jellyfin.status());
+route("GET", "/api/jellyfin", () => jellyfin.status());
+route("POST", "/api/jellyfin/connect", async ({ body }) => { const r = await jellyfin.connect(body); jellyfinBump(); return r; });
+route("POST", "/api/jellyfin/sync", async () => { const r = await jellyfin.syncNow().finally(jellyfinBump); return r; });
+route("DELETE", "/api/jellyfin", async () => { const r = await jellyfin.disconnect(); jellyfinBump(); return r; });
+
 route("GET", "/api/history", ({ query }) => {
   const limit = Math.min(200, Number(query.get("limit")) || 60);
   return Q.history.all({ before: query.get("before") || null, limit }).map((r) => ({
@@ -595,6 +603,7 @@ route("GET", "/api/settings", () => {
     db_path: DB_PATH,
     sync: sync.status(),
     plex: plex.status(),
+    jellyfin: jellyfin.status(),
     version: require("../package.json").version,
   };
 });
@@ -681,7 +690,8 @@ function start({ port = Number(process.env.PORT ?? 4321), host = process.env.TVT
         process.once("exit", cleanup);
       } catch {}
       sync.start();
-      plex.start({ importRows: (rows) => importer.importRows(rows) });
+      plex.start({ importRows: (rows) => importer.importRows(rows), onChange: plexBump });
+      jellyfin.start({ importRows: (rows) => importer.importRows(rows), onChange: jellyfinBump });
       setTimeout(() => taste.backfillDismissed().then(bump).catch(() => {}), 3000);
       resolve(actual);
     });
