@@ -373,24 +373,44 @@ route("POST", "/api/shows/:id/status", async ({ params, body }) => {
   return { ok: true, library: libraryFor(id) };
 });
 
+// Removing means "not for me": keep it out of recommendations (listed under
+// Settings → Hidden, restorable). features '{}' = hidden without teaching the taste model,
+// since a removal is often just "added by mistake". hide=false is a plain undo.
+function removeShow(id, { hide = true } = {}) {
+  const show = stmt.getShow.get(id);
+  if (show && hide) {
+    stmt.dismissShow.run({ show_id: id, name: show.name, poster: tmdb.posterUrl(show.poster_path) });
+    db.prepare(`UPDATE dismissed_shows SET features = '{}' WHERE show_id = ? AND features IS NULL`).run(id);
+  }
+  stmt.deleteShowWatched.run(id);
+  stmt.deleteShowEpisodes.run(id);
+  stmt.deleteShowSeasons.run(id);
+  stmt.deleteShow.run(id);
+}
 route("DELETE", "/api/shows/:id", ({ params, query }) => {
   const id = num(params.id, "id");
-  const show = stmt.getShow.get(id);
-  tx(() => {
-    // Removing means "not for me": keep it out of recommendations (listed under
-    // Settings → Hidden, restorable). features '{}' = hidden without teaching the taste model,
-    // since a removal is often just "added by mistake". ?hide=0 is a plain undo.
-    if (show && query.get("hide") !== "0") {
-      stmt.dismissShow.run({ show_id: id, name: show.name, poster: tmdb.posterUrl(show.poster_path) });
-      db.prepare(`UPDATE dismissed_shows SET features = '{}' WHERE show_id = ? AND features IS NULL`).run(id);
-    }
-    stmt.deleteShowWatched.run(id);
-    stmt.deleteShowEpisodes.run(id);
-    stmt.deleteShowSeasons.run(id);
-    stmt.deleteShow.run(id);
-  });
+  tx(() => removeShow(id, { hide: query.get("hide") !== "0" }));
   bump();
   return { ok: true };
+});
+
+// Many shows at once (tidying up after an import): { ids: [...], action: "dropped" | "archived" | "following" | "remove" }
+route("POST", "/api/shows/bulk", ({ body }) => {
+  const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map((x) => num(x, "id")))];
+  if (!ids.length || ids.length > 5000) throw httpError(400, "Send ids: a list of show ids");
+  const action = body.action;
+  if (!["dropped", "archived", "following", "interested", "remove"].includes(action)) throw httpError(400, "Unknown action");
+  let changed = 0;
+  tx(() => {
+    for (const id of ids) {
+      if (!stmt.getShow.get(id)) continue;
+      if (action === "remove") removeShow(id);
+      else stmt.setListStatus.run({ id, following: action === "following" ? 1 : 0, list_status: action });
+      changed++;
+    }
+  });
+  bump();
+  return { ok: true, changed };
 });
 
 // Mark/unmark any set of episodes: { episodes: [[season, episode], ...], watched }
@@ -440,7 +460,7 @@ route("POST", "/api/shows/:id/seasons/:season/watched", async ({ params, body })
 const importer = createImporter({ ensureTracked, ensureSynced, today, onChange: () => bump() });
 route("POST", "/api/import", ({ body }) => {
   const rows = typeof body.csv === "string" ? csvRows(body.csv, { profile: body.profile }) : body.shows;
-  return importer.importRows(rows, { dry_run: !!body.dry_run });
+  return importer.importRows(rows, { dry_run: !!body.dry_run, onProgress: (p) => sse("import", p) });
 });
 
 // ---- Plex (server/plex.js): watched-state sync from a Plex Media Server

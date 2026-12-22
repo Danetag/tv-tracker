@@ -14,6 +14,15 @@ const { parseCsv } = require("./csv");
 const netflix = require("./netflix");
 
 const STATUSES = ["following", "archived", "interested", "dropped"];
+// Streaming histories list everything you started, even for five minutes. A show you
+// only tried (one or two episodes, long ago, never finished) comes in as dropped.
+const TRIED_MAX_EPISODES = 2;
+const TRIED_OLDER_THAN = 60 * 24 * 3600 * 1000;
+const onlyTried = (marks, airedCount, now = Date.now()) => {
+  if (!marks.size || marks.size > TRIED_MAX_EPISODES || airedCount <= marks.size) return false;
+  const latest = Math.max(...[...marks.values()].map((m) => (m.at ? m.at.getTime() : 0)));
+  return latest > 0 && now - latest > TRIED_OLDER_THAN;
+};
 const epKey = (s, e) => s * 100000 + e;
 const norm = (t) => String(t || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
 const sqlTime = (d) => d.toISOString().slice(0, 19).replace("T", " ");
@@ -85,26 +94,63 @@ async function tmdbAired(id, today) {
 }
 
 function createImporter({ ensureTracked, ensureSynced, today, onChange }) {
-  async function importRows(rows, { dry_run = false } = {}) {
+  // one show at a time per TMDB id: two rows can resolve to the same show
+  // ("Queen's Gambit" and "The Queen's Gambit") and must not race to add it
+  const locks = new Map();
+  const withLock = (id, fn) => {
+    const run = (locks.get(id) || Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => {});
+    locks.set(id, tail);
+    tail.then(() => { if (locks.get(id) === tail) locks.delete(id); });
+    return run;
+  };
+
+  // Rows are imported a few at a time: each new show is several TMDB requests, and
+  // one by one a long Netflix history takes minutes. onProgress({ done, total }).
+  async function importRows(rows, { dry_run = false, onProgress = () => {}, concurrency = 8 } = {}) {
     if (!Array.isArray(rows) || !rows.length) throw badRequest("Nothing to import: send { shows: [...] }");
     if (rows.length > 2000) throw badRequest("At most 2000 shows per request");
-    const results = [];
-    let added = 0, marked = 0;
-    for (const r of rows) {
+    const results = new Array(rows.length);
+    let added = 0, marked = 0, done = 0, next = 0, tried = 0;
+    let lastTick = 0;
+    const tick = () => {
+      done++;
+      if (done === rows.length || Date.now() - lastTick > 250) { lastTick = Date.now(); onProgress({ done, total: rows.length }); }
+    };
+    onProgress({ done: 0, total: rows.length });
+    const worker = async () => {
+      while (next < rows.length) {
+        const i = next++;
+        results[i] = await importOne(rows[i]);
+        tick();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, rows.length) }, worker));
+    if (!dry_run) onChange();
+    return {
+      added, episodes_marked: marked, only_tried: tried,
+      failed: results.filter((x) => !x.ok).length,
+      skipped: results.filter((x) => x.skipped).length,
+      results,
+    };
+
+    async function importOne(r) {
       const label = r.title || r.tmdb_id || r.tvdb_id || r.imdb_id;
       try {
         const id = await resolveShow(r);
-        if (!id) {
-          // a Netflix title that wasn't a TV show (usually a movie): skipped, not failed
-          results.push(r.maybe_movie ? { input: label, ok: true, skipped: "not a TV show" } : { input: label, ok: false, error: "not found on TMDB" });
-          continue;
-        }
+        if (!id) return r.maybe_movie ? { input: label, ok: true, skipped: "not a TV show" } : { input: label, ok: false, error: "not found on TMDB" };
+        return await withLock(id, () => importShow(r, id, label));
+      } catch (e) {
+        return { input: label, ok: false, error: e.message || String(e) };
+      }
+    }
+
+    async function importShow(r, id, label) {
         const existed = !!stmt.getShow.get(id);
         if (dry_run) {
           const d = await tmdb.showDetails(id);
-          results.push({ input: label, ok: true, id, name: d.name, year: (d.first_air_date || "").slice(0, 4), exists: existed,
-            ...(Array.isArray(r.episodes) ? { episodes: r.episodes.length } : {}) });
-          continue;
+          return { input: label, ok: true, id, name: d.name, year: (d.first_air_date || "").slice(0, 4), exists: existed,
+            ...(Array.isArray(r.episodes) ? { episodes: r.episodes.length } : {}) };
         }
         const status = STATUSES.includes(r.status) ? r.status : "following";
         const aired = () => db.prepare(`SELECT season_number, episode_number, air_date, name FROM episodes
@@ -156,11 +202,14 @@ function createImporter({ ensureTracked, ensureSynced, today, onChange }) {
         }
 
         if (tentative) {
-          if (!marks.size) { results.push({ input: label, ok: true, skipped: "not a TV show" }); continue; }
+          if (!marks.size) return { input: label, ok: true, skipped: "not a TV show" };
           await tracked();
           await ensureSynced(id);
         }
         if (!existed) added++;
+        // history sources only (not hand-made lists, where status is a choice)
+        const triedIt = !existed && !r.status && (r.source === "netflix" || r.source === "plex") && onlyTried(marks, list.length);
+        if (triedIt) { await ensureTracked(id, "dropped"); tried++; }
         let n = 0;
         tx(() => {
           for (const { e, at } of marks.values())
@@ -170,21 +219,12 @@ function createImporter({ ensureTracked, ensureSynced, today, onChange }) {
             }).changes;
         });
         marked += n;
-        results.push({ input: label, ok: true, id, name: stmt.getShow.get(id).name, added: !existed, episodes_marked: n,
-          ...(unmatched ? { episodes_unmatched: unmatched } : {}) });
-      } catch (e) {
-        results.push({ input: label, ok: false, error: e.message || String(e) });
-      }
+        return { input: label, ok: true, id, name: stmt.getShow.get(id).name, added: !existed, episodes_marked: n,
+          ...(triedIt ? { status: "dropped", only_tried: true } : {}),
+          ...(unmatched ? { episodes_unmatched: unmatched } : {}) };
     }
-    if (!dry_run) onChange();
-    return {
-      added, episodes_marked: marked,
-      failed: results.filter((x) => !x.ok).length,
-      skipped: results.filter((x) => x.skipped).length,
-      results,
-    };
   }
   return { importRows };
 }
 
-module.exports = { createImporter, csvRows, parseEp, matchByTitle, norm };
+module.exports = { createImporter, csvRows, parseEp, matchByTitle, norm, onlyTried };
