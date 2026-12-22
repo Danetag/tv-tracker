@@ -14,6 +14,7 @@ const GENRE_NAMES = {
   10766: "Soap", 10767: "Talk", 10768: "War & Politics", 37: "Western",
 };
 
+const MEMO_MS = 6 * 3600_000;
 let recMemo = { v: -1, t: 0, data: null };
 const seenFeatures = new Map(); // tmdb id -> features, from any list we've served (used when you dismiss)
 const remember = (r) => { if (r?.id && r.genre_ids) seenFeatures.set(r.id, taste.featuresOf(r)); };
@@ -35,23 +36,42 @@ function seedShows() {
   return rows
     .filter((r) => r.n > 0 || r.list_status !== "archived")
     .map((r) => {
-      // most recent genuine signal: a real watch, or adding the show yourself
-      const added = r.added_at && !bulkAdds.has(r.added_at.slice(0, 10)) ? ts(r.added_at) : 0;
+      // most recent genuine signal: a real watch, or adding the show yourself (not archiving
+      // one you'd already seen: "Seen it" isn't fresh interest)
+      const added = r.added_at && r.list_status !== "archived" && !bulkAdds.has(r.added_at.slice(0, 10)) ? ts(r.added_at) : 0;
       const last = Math.max(r.last_real ? ts(r.last_real) : 0, added);
       const days = last ? (now - last) / 86400_000 : Infinity;
       // following a show you haven't started yet is still a clear "I want this"
       const engagement = r.n ? 0.6 + 0.4 * Math.min(1, Math.log2(1 + r.n) / Math.log2(300)) : 0.55;
       const recency = 1 + 2.5 * Math.exp(-days / 45);
       const status = { following: 1, archived: 0.6, interested: 0.45 }[r.list_status];
-      return { id: r.id, name: r.name, genres: json(r.genres) || [], weight: engagement * recency * status };
+      return { id: r.id, name: r.name, watched: r.n > 0, genres: json(r.genres) || [], weight: engagement * recency * status };
     })
     .sort((a, b) => b.weight - a.weight);
+}
+
+// Greedy re-rank so one show or genre mix can't fill the first screen: each repeat of the
+// same main source or genre set costs a little.
+function diversify(ranked, count) {
+  const left = ranked.slice(0, count * 4), out = [], sources = new Map(), mixes = new Map();
+  while (left.length && out.length < count) {
+    let best = 0, bestScore = -Infinity;
+    left.forEach((x, i) => {
+      const s = x.score - 0.2 * (sources.get(x.source) || 0) - 0.12 * (mixes.get(x.mix) || 0);
+      if (s > bestScore) { best = i; bestScore = s; }
+    });
+    const [x] = left.splice(best, 1);
+    sources.set(x.source, (sources.get(x.source) || 0) + 1);
+    mixes.set(x.mix, (mixes.get(x.mix) || 0) + 1);
+    out.push(x);
+  }
+  return out;
 }
 
 const SKIP_GENRES = new Set([10763, 10766, 10767]); // news, soap, talk
 
 async function recommendations({ debug = false, version = 0 } = {}) {
-  if (!debug && recMemo.data && recMemo.v === version && Date.now() - recMemo.t < 6 * 3600_000) return recMemo.data;
+  if (!debug && recMemo.data && recMemo.v === version && Date.now() - recMemo.t < MEMO_MS) return recMemo.data;
   const v = version;
   const seeds = seedShows().slice(0, 80);
   if (!seeds.length) return [];
@@ -59,7 +79,9 @@ async function recommendations({ debug = false, version = 0 } = {}) {
   const dismissed = new Set(stmt.dismissedShowIds.all().map((r) => r.show_id));
   const model = taste.buildModel();
 
-  const pool = new Map(); // id -> { show, graph, because: Map<name, weight> }
+  const pool = new Map(); // id -> { show, graph, because: Map<seed or genre, weight> }
+  const failures = [];
+  const failed = (e) => { if (e.status !== 404) failures.push(e); return {}; }; // 404: TMDB dropped the show
   const add = (r, w, because) => {
     remember(r);
     if (!r.name || !r.poster_path || tracked.has(r.id) || dismissed.has(r.id)) return;
@@ -78,10 +100,10 @@ async function recommendations({ debug = false, version = 0 } = {}) {
     seeds.map(async (seed) => {
       try {
         // strongest seeds get a second page, so the pool doesn't run dry after a few passes
-        const pages = await Promise.all([tmdb.recommendations(seed.id, 1), seeds.indexOf(seed) < 25 ? tmdb.recommendations(seed.id, 2).catch(() => ({})) : {}]);
+        const pages = await Promise.all([tmdb.recommendations(seed.id, 1), seeds.indexOf(seed) < 25 ? tmdb.recommendations(seed.id, 2).catch(failed) : {}]);
         const list = [...(pages[0].results || []), ...(pages[1].results || [])];
-        list.forEach((r, i) => add(r, seed.weight * Math.max(0.15, 1 - i / 40), seed.name));
-      } catch {}
+        list.forEach((r, i) => add(r, seed.weight * Math.max(0.15, 1 - i / 40), seed));
+      } catch (e) { failed(e); }
     })
   );
   // 2. well-rated shows in the genres you actually keep
@@ -91,14 +113,16 @@ async function recommendations({ debug = false, version = 0 } = {}) {
   const avgW = seeds.reduce((a, s) => a + s.weight, 0) / seeds.length;
   await Promise.all(
     topGenres.map(async (g) => {
-      try {
-        const lists = await Promise.all(
-          [1, 2, 3].flatMap((page) => ["vote_average.desc", "popularity.desc"].map((sort) => tmdb.discoverGenre(g, page, sort).catch(() => ({}))))
-        );
-        lists.forEach((d, li) => (d.results || []).forEach((r, i) => add(r, 0.35 * avgW * Math.max(0.2, 1 - (li * 20 + i) / 120), `Top ${GENRE_NAMES[g]}`)));
-      } catch {}
+      const label = { genre: GENRE_NAMES[g] };
+      const lists = await Promise.all(
+        [1, 2, 3].flatMap((page) => ["vote_average.desc", "popularity.desc"].map((sort) => tmdb.discoverGenre(g, page, sort).catch(failed)))
+      );
+      lists.forEach((d, li) => (d.results || []).forEach((r, i) => add(r, 0.35 * avgW * Math.max(0.2, 1 - (li * 20 + i) / 120), label)));
     })
   );
+  // TMDB unreachable: say so, rather than "no matches"
+  if (!pool.size && failures.length && failures[0].code !== "NO_KEY")
+    throw failures[0].status ? failures[0] : Object.assign(new Error("Can't reach TMDB. Check your connection and try again."), { status: 502 });
 
   // 3. rank: graph support + learned taste + quality + a nudge toward newer shows
   const ranked = [...pool.values()].map((e) => {
@@ -107,18 +131,21 @@ async function recommendations({ debug = false, version = 0 } = {}) {
     const q = ((e.show.vote_average || 0) - 7) * ((e.show.vote_count || 0) >= 300 ? 0.6 : 0.3);
     const r = f.y >= 2018 ? 0.4 : f.y && f.y < 2000 ? -0.4 : 0;
     const score = 1.6 * Math.log1p(e.graph) + 0.55 * t + q + r;
-    return { e, score, t };
+    const source = [...e.because.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    return { e, score, t, source, mix: [...f.g].sort().join() };
   });
   ranked.sort((a, b) => b.score - a.score);
   // Only confident matches: better a short list than filler. A show your taste
   // model clearly dislikes can't ride in on graph overlap alone (kids spin-offs etc).
   // (relative filters only: absolute score cut-offs drift as the model learns)
-  const good = ranked.filter((x) => x.t > -0.25 && (x.e.show.vote_average || 0) >= 6.8);
+  const typical = taste.typicalScore(ranked.map((x) => x.t));
+  const good = ranked.filter((x) => x.t - typical > -0.25 && (x.e.show.vote_average || 0) >= 6.8);
 
   const TARGET = 72;
-  const data = (debug ? ranked : good).slice(0, debug ? 80 : TARGET).map(({ e, score, t }) => {
+  const data = (debug ? ranked.slice(0, 80) : diversify(good, TARGET)).map(({ e, score, t }) => {
     const because = [...e.because.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
-    const seedNames = because.filter((n) => !n.startsWith("Top "));
+    const names = (list) => list.slice(0, 2).map((s) => s.name).join(" & ");
+    const watched = because.filter((s) => s.name && s.watched), saved = because.filter((s) => s.name && !s.watched);
     return {
       id: e.show.id,
       name: e.show.name,
@@ -127,13 +154,14 @@ async function recommendations({ debug = false, version = 0 } = {}) {
       first_air_date: e.show.first_air_date,
       vote_average: e.show.vote_average,
       list_status: null,
-      because: seedNames.length ? seedNames.slice(0, 2).join(" & ") : null,
-      because_label: seedNames.length ? null : because[0] || null,
+      because: watched.length ? names(watched) : null,
+      because_label: watched.length ? null : saved.length ? `Because you added ${names(saved)}` : `Highly rated · ${because[0].genre}`,
       ...(debug ? { _score: +score.toFixed(2), _taste: +t.toFixed(2), _graph: +e.graph.toFixed(2), _why: taste.explain(model, taste.featuresOf(e.show)).slice(0, 4) } : {}),
     };
   });
-  if (!debug) recMemo = { v, t: Date.now(), data };
+  // some lists failed: serve what we have, but try again in a minute
+  if (!debug && !failures.some((e) => e.code === "NO_KEY")) recMemo = { v, t: Date.now() - (failures.length ? MEMO_MS - 60_000 : 0), data };
   return data;
 }
 
-module.exports = { recommendations, remember, seenFeatures, SKIP_GENRES, GENRE_NAMES };
+module.exports = { recommendations, diversify, remember, seenFeatures, SKIP_GENRES, GENRE_NAMES };

@@ -208,7 +208,7 @@ function createImporter({ ensureTracked, ensureSynced, today, onChange }) {
         }
         if (!existed) added++;
         // history sources only (not hand-made lists, where status is a choice)
-        const triedIt = !existed && !r.status && (r.source === "netflix" || r.source === "plex") && onlyTried(marks, list.length);
+        const triedIt = !existed && !r.status && ["netflix", "plex", "jellyfin"].includes(r.source) && onlyTried(marks, list.length);
         if (triedIt) { await ensureTracked(id, "dropped"); tried++; }
         let n = 0;
         tx(() => {

@@ -596,7 +596,7 @@ function paintShows(lib, arg) {
     completed: "No finished shows yet.",
     interested: "Use “Interested” on any show to save it for later without following it.",
     archived: "Archive a show to stop tracking it. Your history is kept and still shapes recommendations.",
-    dropped: "Shows you gave up on. History is kept, and they never drive recommendations.",
+    dropped: "Shows you gave up on. History is kept, and recommendations steer away from shows like them.",
     all: "Your library is empty. Find shows in Explore.",
   }[filter.key];
   view.innerHTML = `
@@ -764,7 +764,7 @@ function discoverCard(s, { dismiss = false } = {}) {
   return `<div class="poster" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">
     ${img(s.poster, s.name, { name: s.name }).replace(/<\/div>$/, `${statusBadge}${x}${acts}</div>`)}
     <div class="name">${esc(s.name)}</div>
-    ${s.because ? `<div class="because">Because you watched ${esc(s.because)}</div>` : s.because_label ? `<div class="because">${esc(s.because_label.replace(/^Top /, "Highly rated · "))}</div>` : `<div class="sub">${esc([year, rating].filter(Boolean).join(" · "))}</div>`}
+    ${s.because ? `<div class="because">Because you watched ${esc(s.because)}</div>` : s.because_label ? `<div class="because">${esc(s.because_label)}</div>` : `<div class="sub">${esc([year, rating].filter(Boolean).join(" · "))}</div>`}
   </div>`;
 }
 async function loadRecs(t) {
@@ -1164,7 +1164,7 @@ actions["show-status"] = async (b) => {
       const hide = await ask({
         title: `Dropped ${s.name}`,
         body: (showProgress().watched ? "" : "Tip: mark the episodes you did watch below so your history and stats stay accurate. ") +
-          "It won't be used for recommendations. Also hide the shows TMDB recommends because of it?",
+          "Recommendations will steer away from shows like it. Also hide the shows TMDB recommends because of it?",
         actions: [{ label: "Keep them", value: false, kind: "ghost" }, { label: "Hide them", value: true, kind: "primary" }],
       });
       if (hide) {

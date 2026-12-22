@@ -197,7 +197,9 @@ function mapTmdbList(results, { hideTracked = false, curate = false } = {}) {
   if (curate) {
     // Explore shelves: drop news/talk/soap and anything your taste clearly rejects
     const m = currentModel();
-    results = (results || []).filter((r) => !(r.genre_ids || []).some((g) => SKIP_GENRES.has(g)) && taste.tasteScore(m, taste.featuresOf(r)) > -1.5);
+    const scored = (results || []).filter((r) => !(r.genre_ids || []).some((g) => SKIP_GENRES.has(g))).map((r) => ({ r, t: taste.tasteScore(m, taste.featuresOf(r)) }));
+    const typical = taste.typicalScore(scored.map((x) => x.t));
+    results = scored.filter((x) => x.t - typical > -1.5).map((x) => x.r);
   }
   return (results || [])
     .filter((r) => r.name && (!hideTracked || (!tracked.has(r.id) && !dismissed.has(r.id))))
@@ -576,7 +578,8 @@ route("POST", "/api/shows/:id/dismiss-related", async ({ params }) => {
   tx(() => {
     for (const r of hide) {
       stmt.dismissShow.run({ show_id: r.id, name: r.name, poster: tmdb.posterUrl(r.poster_path) });
-      db.prepare(`UPDATE dismissed_shows SET features = ? WHERE show_id = ?`).run(JSON.stringify(taste.featuresOf(r)), r.id);
+      // hidden, not judged: you dropped one show, not these ('{}' = doesn't teach the taste model)
+      db.prepare(`UPDATE dismissed_shows SET features = '{}' WHERE show_id = ? AND features IS NULL`).run(r.id);
     }
   });
   bump();
@@ -645,7 +648,7 @@ route("GET", "/api/backup", ({ res }) => {
     exported_at: new Date().toISOString(),
     shows: db.prepare(`SELECT id, name, poster_path, backdrop_path, first_air_date, status, list_status, added_at FROM shows`).all(),
     watched: db.prepare(`SELECT show_id, season_number, episode_number, watched_at FROM watched_episodes`).all(),
-    dismissed: db.prepare(`SELECT show_id, name, poster, dismissed_at FROM dismissed_shows`).all(),
+    dismissed: db.prepare(`SELECT show_id, name, poster, dismissed_at, features FROM dismissed_shows`).all(),
   };
 });
 
@@ -659,9 +662,17 @@ route("POST", "/api/restore", ({ body }) => {
       shows++;
     }
     for (const w of body.watched || []) watched += stmt.markWatchedAt.run(w).changes;
-    for (const d of body.dismissed || []) stmt.dismissShow.run(d);
+    for (const d of body.dismissed || []) {
+      stmt.dismissShow.run({ show_id: d.show_id, name: d.name ?? null, poster: d.poster ?? null });
+      // keep "removed" ('{}') apart from "passed on" (features), so restoring doesn't invent dislikes
+      let f = null;
+      try { f = JSON.parse(d.features); } catch {}
+      if (f && typeof f === "object" && !Array.isArray(f))
+        db.prepare(`UPDATE dismissed_shows SET features = ? WHERE show_id = ? AND features IS NULL`).run(d.features, d.show_id);
+    }
   });
   bump();
+  taste.backfillDismissed().then(bump).catch(() => {});
   sync.syncAll().catch(() => {});
   return { ok: true, shows, watched };
 });

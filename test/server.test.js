@@ -82,6 +82,21 @@ test("validates status values", async () => {
   assert.equal(r.status, 400);
 });
 
+test("restoring keeps removed shows neutral and real passes as passes", async () => {
+  const { db } = require("../server/db");
+  const dismissed = [
+    { show_id: 990001, name: "Removed", poster: null, features: "{}" },
+    { show_id: 990002, name: "Passed", poster: null, features: '{"g":[35],"l":"en"}' },
+    { show_id: 990003, name: "Garbage", poster: null, features: "not json" },
+  ];
+  assert.equal((await post("/api/restore", { app: "tv-tracker", shows: [], dismissed })).status, 200);
+  const saved = db.prepare("SELECT features FROM dismissed_shows WHERE show_id >= 990001 ORDER BY show_id").all().map((r) => r.features);
+  assert.deepEqual(saved, ["{}", '{"g":[35],"l":"en"}', null]);
+  const backup = await (await get("/api/backup")).json();
+  assert.equal(backup.dismissed.find((d) => d.show_id === 990001).features, "{}");
+  db.exec("DELETE FROM dismissed_shows WHERE show_id >= 990001");
+});
+
 test("backup round-trips", async () => {
   const backup = await (await get("/api/backup")).json();
   assert.ok(Array.isArray(backup.shows));
