@@ -58,10 +58,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Add version-free copies for the README download buttons
+        run: scripts/stable-names.sh dist
       - name: Create a draft release
         run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "TV Tracker ${GITHUB_REF_NAME#v}"
         env:
