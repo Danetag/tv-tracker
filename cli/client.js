@@ -6,9 +6,18 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
+// Where the desktop app keeps its library: Electron's userData folder on each OS.
+function appDataDir() {
+  const home = os.homedir();
+  if (process.platform === "darwin") return path.join(home, "Library", "Application Support", "TV Tracker");
+  if (process.platform === "win32") return path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "TV Tracker");
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "TV Tracker");
+}
+
 function dataDir() {
   if (process.env.TVT_DATA_DIR) return process.env.TVT_DATA_DIR;
-  const app = path.join(os.homedir(), "Library", "Application Support", "TV Tracker");
+  const app = appDataDir();
+  // the app's library when the app is installed, else the repo's dev database
   return fs.existsSync(app) || process.platform === "darwin" ? app : path.join(__dirname, "..", "data");
 }
 

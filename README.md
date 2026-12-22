@@ -5,7 +5,7 @@
 <h1 align="center">TV Tracker</h1>
 
 <p align="center">
-  A fast, private TV show tracker for macOS.<br>
+  A fast, private TV show tracker for macOS, Windows and Linux.<br>
   Follow shows, check off episodes, see what's airing, and get recommendations that learn your taste.
 </p>
 
@@ -18,7 +18,7 @@
 
 TV Time shut down in July 2026 and took everyone's watch history with it. TV Tracker
 is the replacement I built for myself: no account, no cloud, no ads. Your library
-is a single SQLite file on your Mac, and show data comes from [TMDB](https://www.themoviedb.org/).
+is a single SQLite file on your computer, and show data comes from [TMDB](https://www.themoviedb.org/).
 
 ## Features
 
@@ -28,7 +28,7 @@ is a single SQLite file on your Mac, and show data comes from [TMDB](https://www
 - **Show pages**: seasons and episodes, mark one, a whole season, or "watched up to here". Where to stream it in your region.
 - **Recommendations that learn**: every show you keep, pass on, drop or mark as seen trains a small taste model (genre, language, era, rating, how well known). Recent watching counts more than old history.
 - **Stats**: episodes, time spent, completed shows, monthly and weekday activity, top genres.
-- **Native app**: dock badge for unwatched episodes, an optional daily "airing today" notification, keyboard shortcuts, remembers its window.
+- **Native app** for macOS, Windows and Linux: unwatched-episode badge (macOS dock, Linux launchers), an optional daily "airing today" notification, keyboard shortcuts, remembers its window.
 - **Plex sync**: episodes you finish in Plex are checked off automatically. Sign in with Plex once; no Plex Pass needed.
 - **Bring your history**: import your Netflix viewing history as downloaded, or lists from TV Time, Trakt and spreadsheets.
 - **Yours**: JSON backup and restore; your data never leaves your machine except for TMDB lookups (and Plex, if you connect it).
@@ -48,18 +48,29 @@ two minutes, and either of TMDB's credentials (the API Key or the longer API Rea
 |---|---|
 | ![Welcome](docs/onboarding.jpg) | ![Connect TMDB](docs/onboarding-tmdb.jpg) |
 
-### From source (recommended for now)
+### Download
 
-Requires macOS and [Node.js](https://nodejs.org/) 22.13 or newer.
+Installers for each release are on the [Releases page](https://github.com/Danetag/tv-tracker/releases):
+
+| OS | File | First launch |
+|---|---|---|
+| macOS (Apple silicon or Intel) | `.dmg` | The app isn't notarized: open it once, then allow it in System Settings → Privacy & Security → "Open Anyway". |
+| Windows 10/11 (x64 or ARM) | `-setup.exe` | The installer isn't signed: on the SmartScreen warning, click "More info" → "Run anyway". |
+| Linux (x64 or arm64) | `.AppImage` or `.tar.gz` | `chmod +x TV-Tracker-*.AppImage` and run it. |
+
+### From source
+
+Requires [Node.js](https://nodejs.org/) 22.13 or newer (`.nvmrc` pins 24: `nvm use`).
 
 ```sh
 git clone https://github.com/Danetag/tv-tracker.git
 cd tv-tracker
 npm install
-npm run install-app     # builds TV Tracker.app for your Mac and copies it to /Applications
+npm run install-app     # macOS: builds TV Tracker.app and copies it to /Applications
+npm run dist            # any OS: builds this OS's installers into dist/
 ```
 
-The app is ad-hoc signed (no Apple Developer ID), which is fine for an app you built yourself.
+`install-app` ad-hoc signs the app (no Apple Developer ID), which is fine for an app you built yourself.
 
 ### Without building
 
@@ -203,11 +214,18 @@ counts as a show you liked.
 
 **Private.** The server only listens on 127.0.0.1, rejects foreign `Host` headers (DNS rebinding) and requires
 JSON for writes (blocks cross-site form posts). Your TMDB key and Plex token are stored in the local database and
-never sent back to the page. Nothing leaves your Mac except TMDB requests and, if you connect it, requests to your
+never sent back to the page. Nothing leaves your computer except TMDB requests and, if you connect it, requests to your
 Plex server and plex.tv.
 
-Data lives in `~/Library/Application Support/TV Tracker/tv.db` (`./data/tv.db` with `npm run serve`; override
-with `TVT_DATA_DIR`). Settings → Backup exports everything as JSON.
+Data lives in one `tv.db` file in the app's folder, which the `tvt` CLI finds on its own:
+
+| OS | Folder |
+|---|---|
+| macOS | `~/Library/Application Support/TV Tracker/` |
+| Windows | `%APPDATA%\TV Tracker\` |
+| Linux | `~/.config/TV Tracker/` |
+
+`npm run serve` uses `./data/tv.db` instead; `TVT_DATA_DIR` overrides both. Settings → Backup exports everything as JSON.
 
 ## Development
 
@@ -217,8 +235,11 @@ npm start          # Electron, with the server in-process
 npm run serve      # server only, http://localhost:4321 (PORT to change)
 npm test           # API, security, MCP, importer and taste-model tests: no network or key needed
 npm run icon       # re-render build/icon.png from build/icon.svg
-npm run dist       # .dmg + .zip for arm64 and x64 into dist/
+npm run dist       # installers for this OS into dist/ (dist:mac, dist:win, dist:linux to pick)
 ```
+
+Pushing a `v*` tag runs the Release workflow: it builds macOS, Windows and Linux installers and creates a draft
+GitHub release with them.
 
 For `npm run serve` you can put `TMDB_API_KEY=...` in a `.env` file instead of pasting it in Settings
 (see `.env.example`).

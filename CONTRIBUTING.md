@@ -49,7 +49,7 @@ and `node:sqlite`), `public/` is the UI (vanilla JS, no build step), `electron/`
 3. Run `npm test`.
 4. Open the pull request and fill in the template. Screenshots for anything visual.
 
-CI runs the tests on Linux with Node 22 and 24 (both required), and on macOS with Node 24 (informational). `main` is protected: every pull request needs CI to pass
+CI runs the tests on Linux with Node 22 and 24 (both required), and on macOS and Windows with Node 24 (informational). `main` is protected: every pull request needs CI to pass
 and one approving review before it's merged.
 
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).
