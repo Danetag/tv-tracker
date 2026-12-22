@@ -19,6 +19,6 @@ scripts/stable-names.sh "$out" 2>/dev/null
 gh release download "$tag" -p SHA256SUMS.txt -D "$out/ci" 2>/dev/null || true
 cat "$out/ci/SHA256SUMS.txt" "$out/SHA256SUMS.txt" 2>/dev/null | sort -k2 -u > "$out/SHA256SUMS.merged"
 mv "$out/SHA256SUMS.merged" "$out/SHA256SUMS.txt"
-(cd "$out" && gh release upload "$tag" --clobber TV-Tracker-* SHA256SUMS.txt)
+gh release upload "$tag" --clobber "$out"/TV-Tracker-* "$out"/SHA256SUMS.txt
 rm -rf "$out" dist
 echo "Added the macOS installers to $tag. Publish it: gh release edit $tag --draft=false --latest"
