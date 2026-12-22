@@ -29,7 +29,9 @@ is a single SQLite file on your Mac, and show data comes from [TMDB](https://www
 - **Recommendations that learn**: every show you keep, pass on, drop or mark as seen trains a small taste model (genre, language, era, rating, how well known). Recent watching counts more than old history.
 - **Stats**: episodes, time spent, completed shows, monthly and weekday activity, top genres.
 - **Native app**: dock badge for unwatched episodes, an optional daily "airing today" notification, keyboard shortcuts, remembers its window.
-- **Yours**: JSON backup and restore, CSV/JSON import, data never leaves your machine except for TMDB lookups.
+- **Plex sync**: episodes you finish in Plex are checked off automatically. Sign in with Plex once; no Plex Pass needed.
+- **Bring your history**: import your Netflix viewing history as downloaded, or lists from TV Time, Trakt and spreadsheets.
+- **Yours**: JSON backup and restore; your data never leaves your machine except for TMDB lookups (and Plex, if you connect it).
 - **Scriptable**: a `tvt` command line and an MCP server, so you (or an AI agent) can query, update and import into your library.
 
 | | |
@@ -66,9 +68,28 @@ npm start               # run it in Electron straight from the repo
 npm run serve           # or as a local web app at http://localhost:4321 (any OS)
 ```
 
-## Importing your shows
+## Plex
 
-Got a list from TV Time, Trakt, Letterboxd or a spreadsheet? Use the import button on the welcome screen, or the command line:
+Settings → Plex → **Sign in with Plex** opens Plex's own sign-in page; approve TV Tracker and pick your server.
+From then on TV Tracker reads the server's play history every 15 minutes (and on **Sync now**), and checks off
+every episode you finished, dated to when you watched it. The first sync brings in your whole Plex history.
+
+- Shows are matched by the TMDB, TVDB or IMDb ids Plex already has, falling back to the title.
+- New shows are added as Following; shows you already track keep their status.
+- TV Tracker asks Plex for your plays. Plex never needs to reach TV Tracker, so the app stays closed to your network,
+  and Plex Pass (needed for webhooks) isn't required.
+- Plex only shares play history with the server owner. On someone else's shared server, sign-in works but sync doesn't.
+- Prefer not to sign in? Use **a server address and token instead** (your `X-Plex-Token`).
+
+## Importing your history
+
+Settings → **Import a file…** (or the welcome screen, or `tvt import <file>`) takes any of these:
+
+**Netflix viewing history.** On netflix.com: Account → Profiles → your profile → Viewing activity → **Download all**.
+Import the CSV as it is. Episodes are matched by name and dated to when you watched them; movies are skipped. The
+full account data download (`ViewingActivity.csv`) works too: you'll be asked which profile to import.
+
+**A list from anywhere else** (TV Time, Trakt, Letterboxd, a spreadsheet):
 
 ```csv
 title,year,tmdb_id,tvdb_id,imdb_id,progress,status
@@ -89,7 +110,14 @@ tvt import my-shows.csv
 - `progress`: `100%`, `40%`, `S03E04` (watched up to and including), or empty. `episodes`: specific ones, e.g. `S01E01 S01E04`.
 - `status`: `following` (default), `archived`, `interested` or `dropped`.
 - Episodes are dated to when they aired, or to `watched_at` if you give one. Importing the same file twice changes nothing.
-- JSON works too: an array of the same fields, or `{ "shows": [...] }`.
+- JSON works too: an array of the same fields, or `{ "shows": [...] }`. In JSON, `episodes` can also carry dates and
+  names: `[{ "season": 1, "episode": 2, "watched_at": "2024-05-01" }]` or `[{ "title": "Half Loop", "season": 1 }]`.
+
+### Other services
+
+Most streaming services (Netflix, Max, Disney+, Prime Video, Apple TV) have no API for your watch history, so no
+tracker can sync them live. Netflix's download is the best you can get from them; for the rest, check off episodes in
+Up next, or have an agent turn whatever export or list you have into an import (see below).
 
 ## Command line and agents (MCP)
 
@@ -105,15 +133,16 @@ tvt watched "the bear" --through S03E04
 tvt add "slow horses" --status interested
 tvt calendar --days 14
 tvt recs --limit 10
+tvt plex sync             # check Plex for new plays now
 tvt export --path backup.json
 tvt help                 # everything else; add --json to any command
 ```
 
 Output is a table in a terminal and JSON when piped, so it composes with `jq` and scripts.
 
-**MCP.** `tvt mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio with 22 tools:
+**MCP.** `tvt mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio with 23 tools:
 library, show, up_next, calendar, history, stats, search, recommendations, explore, import_shows, mark_watched,
-set_status, pass, seen, export and more. Point any MCP client at it:
+set_status, pass, seen, plex, export and more. Point any MCP client at it:
 
 ```sh
 claude mcp add tv-tracker -- node /path/to/tv-tracker/cli/tvt.js mcp     # Claude Code
@@ -146,6 +175,11 @@ server/index.js      node:http JSON API + static files, bound to 127.0.0.1
 server/db.js         node:sqlite (built into Node and Electron: no native modules to rebuild)
 server/sync.js       background sync: TMDB → local seasons/episodes tables (hourly; ended shows weekly)
 server/tmdb.js       TMDB client: memory LRU + SQLite cache, stale-while-revalidate, request cap, retries
+server/http.js       routing, JSON, static files, and the loopback/Host/JSON security guards
+server/importer.js   one importer for every source: resolves shows on TMDB, marks episodes
+server/netflix.js    Netflix viewing-history CSV → import rows
+server/plex.js       Plex sign-in (PIN flow) and play-history sync
+server/recommend.js  recommendation candidates and ranking
 server/taste.js      recommendation taste model
 public/              the UI: vanilla JS, no framework, no build step
 cli/                 `tvt` command line and MCP server (one set of operations for both)
@@ -168,8 +202,9 @@ so only confident matches show up. Passing on a show you've already watched? Use
 counts as a show you liked.
 
 **Private.** The server only listens on 127.0.0.1, rejects foreign `Host` headers (DNS rebinding) and requires
-JSON for writes (blocks cross-site form posts). Your TMDB key is stored in the local database. Nothing is sent
-anywhere except TMDB API requests.
+JSON for writes (blocks cross-site form posts). Your TMDB key and Plex token are stored in the local database and
+never sent back to the page. Nothing leaves your Mac except TMDB requests and, if you connect it, requests to your
+Plex server and plex.tv.
 
 Data lives in `~/Library/Application Support/TV Tracker/tv.db` (`./data/tv.db` with `npm run serve`; override
 with `TVT_DATA_DIR`). Settings → Backup exports everything as JSON.
@@ -180,7 +215,7 @@ with `TVT_DATA_DIR`). Settings → Backup exports everything as JSON.
 npm install
 npm start          # Electron, with the server in-process
 npm run serve      # server only, http://localhost:4321 (PORT to change)
-npm test           # API, security, MCP and taste-model tests: no network or key needed
+npm test           # API, security, MCP, importer and taste-model tests: no network or key needed
 npm run icon       # re-render build/icon.png from build/icon.svg
 npm run dist       # .dmg + .zip for arm64 and x64 into dist/
 ```
@@ -188,11 +223,11 @@ npm run dist       # .dmg + .zip for arm64 and x64 into dist/
 For `npm run serve` you can put `TMDB_API_KEY=...` in a `.env` file instead of pasting it in Settings
 (see `.env.example`).
 
-Issues and pull requests are welcome. Please run `npm test` before sending one.
+Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 
-<img src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" width="140" alt="TMDB">
+<a href="https://www.themoviedb.org"><img src="docs/tmdb.svg" width="180" alt="The Movie Database (TMDB)"></a>
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. Show data and images © their respective
 owners via TMDB.

@@ -33,7 +33,9 @@ Discover
   hidden | unhide <show>
 
 Data
-  import <file.csv|file.json> [--dry-run]
+  import <file.csv|file.json> [--dry-run] [--profile NAME]
+                                    lists, or a Netflix viewing-history CSV as downloaded
+  plex [sync]                       Plex connection status, or check for new plays now
   export [--path backup.json]
   settings [--region FR] [--notify true|false] [--tmdb-api-key KEY]
 
@@ -53,6 +55,7 @@ const VERBS = {
   add: ["add_show", "show"], status: ["set_status", "show", "status"], remove: ["remove_show", "show"],
   watched: ["mark_watched", "show", "episodes"], unwatched: ["unmark_watched", "show", "episodes"],
   pass: ["pass", "show"], seen: ["seen", "show"], unhide: ["unhide", "show"], sync: ["sync"], settings: ["settings"],
+  plex: ["plex", "action"],
 };
 const ALIASES = { at: "watched_at", "dry-run": "dry_run", "tmdb-api-key": "tmdb_api_key" };
 
@@ -135,7 +138,8 @@ async function main() {
     if (!pos[0] || !fs.existsSync(pos[0])) throw new Error("Usage: tvt import <file.csv|file.json> [--dry-run]");
     op = ops.find((o) => o.name === "import_shows");
     const data = readImportFile(pos[0]);
-    args = { ...(Array.isArray(data) ? { shows: data } : data), dry_run: flags.dry_run === true || flags.dry_run === "true" };
+    args = { ...(Array.isArray(data) ? { shows: data } : data), dry_run: flags.dry_run === true || flags.dry_run === "true",
+      ...(typeof flags.profile === "string" ? { profile: flags.profile } : {}) };
   } else {
     const verb = VERBS[cmd];
     op = ops.find((o) => o.name === (verb ? verb[0] : cmd.replace(/-/g, "_")));
@@ -148,8 +152,8 @@ async function main() {
   }
   const out = await op.run(args);
   if (op.name === "import_shows" && !json && isTTY) {
-    for (const r of out.results) console.log(`${r.ok ? amber("✓") : "✗"} ${r.name || r.input}${r.ok ? dim(r.exists ? "  (already in library)" : r.episodes_marked ? `  ${r.episodes_marked} episodes` : "") : `  ${r.error}`}`);
-    console.log(`\n${args.dry_run ? "Dry run: nothing changed." : `Added ${out.added} shows, marked ${out.episodes_marked} episodes.`}${out.failed ? ` ${out.failed} failed.` : ""}`);
+    for (const r of out.results) console.log(r.skipped ? dim(`- ${r.input}  (${r.skipped})`) : `${r.ok ? amber("✓") : "✗"} ${r.name || r.input}${r.ok ? dim(r.exists ? "  (already in library)" : r.episodes_marked ? `  ${r.episodes_marked} episodes` : "") : `  ${r.error}`}`);
+    console.log(`\n${args.dry_run ? "Dry run: nothing changed." : `Added ${out.added} shows, marked ${out.episodes_marked} episodes.`}${out.failed ? ` ${out.failed} failed.` : ""}${out.skipped ? ` ${out.skipped} skipped (not TV shows).` : ""}`);
   } else console.log(json || !isTTY ? JSON.stringify(out, null, 2) : human(out));
 }
 

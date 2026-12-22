@@ -91,7 +91,7 @@ async function api(path, { method = "GET", body, signal } = {}) {
   const r = await fetch(path, opts);
   let data = null;
   try { data = await r.json(); } catch {}
-  if (!r.ok) throw Object.assign(new Error(data?.error || `${r.status} ${r.statusText}`), { status: r.status, code: data?.code });
+  if (!r.ok) throw Object.assign(new Error(data?.error || `${r.status} ${r.statusText}`), { status: r.status, code: data?.code, data });
   return data;
 }
 const post = (path, body) => api(path, { method: "POST", body });
@@ -1185,6 +1185,15 @@ function paintSettings(st, dismissed) {
         <div class="row" style="align-items:flex-start"><div style="flex:1"><h3>Airing-today notification</h3><p style="margin:0">Once a day when you open TV Tracker, list what's airing for shows you follow.</p></div>
           <label class="toggle"><input type="checkbox" data-change="notify" ${st.notify ? "checked" : ""} aria-label="Airing-today notification"><i></i></label></div>
       </section>
+      <section class="setting" id="plex-setting">${plexSetting(st.plex)}</section>
+      <section class="setting">
+        <h3>Import from another app</h3>
+        <p>A list from TV Time, Trakt or a spreadsheet (CSV or JSON), or your Netflix viewing history: on netflix.com, go to
+          Account → Profiles → Viewing activity, then <b>Download all</b>. Shows you already track keep their status.</p>
+        <div class="row">
+          <label class="btn" style="cursor:pointer">Import a file…<input type="file" accept=".csv,.json,text/csv,application/json" data-change="import-file" hidden></label>
+        </div>
+      </section>
       <section class="setting">
         <h3>Backup</h3>
         <p>Export your shows, watch history and hidden recommendations as JSON. Importing merges into your current library.</p>
@@ -1207,6 +1216,121 @@ function paintSettings(st, dismissed) {
       </section>
     </div>`;
 }
+// ---- Plex
+let plexFlow = null; // { state: "waiting" | "choose", servers? } while signing in
+function plexSetting(p) {
+  const head = (pill) => `<div class="row" style="align-items:flex-start"><div style="flex:1"><h3>Plex</h3>
+    <p style="margin:0">Episodes you finish in Plex get checked off here automatically, every 15 minutes.</p></div>${pill}</div>`;
+  if (p?.connected) {
+    const r = p.last_result;
+    const line = p.running ? "Syncing…" : p.error ? `Last sync failed: ${p.error}`
+      : p.last_sync ? `Last synced ${fmt.ago(p.last_sync)}${r ? ` · ${plural(r.episodes_marked, "episode")} marked${r.added ? `, ${plural(r.added, "show")} added` : ""}` : ""}`
+      : "First sync starting…";
+    return head(`<span class="pill ${p.error ? "warn" : "ok"}">${p.error ? "Needs attention" : "Connected"}</span>`) + `
+      <div class="row" style="margin-top:12px"><span style="flex:1;font-size:13px"><b>${esc(p.server || "Plex")}</b>
+        <span class="faint"> · ${esc(line)}</span></span>
+        <button class="btn" data-action="plex-sync" ${p.running ? "disabled" : ""}>Sync now</button>
+        <button class="btn ghost" data-action="plex-disconnect">Disconnect</button></div>`;
+  }
+  if (plexFlow?.state === "waiting") return head("") + `
+    <div class="row" style="margin-top:12px"><span class="spin"></span><span style="flex:1">Approve TV Tracker in the Plex page that just opened in your browser.</span>
+      <button class="btn ghost" data-action="plex-cancel">Cancel</button></div>`;
+  if (plexFlow?.state === "choose") return head("") + `
+    <p style="margin-top:12px">Which server should TV Tracker read your plays from?</p>
+    <div class="row" style="flex-wrap:wrap">${plexFlow.servers.map((x) => `<button class="btn" data-action="plex-choose" data-id="${esc(x.id)}">${esc(x.name)}${x.owned ? "" : " (shared)"}</button>`).join("") || `<span class="faint">No Plex servers answered from this Mac.</span>`}
+      <button class="btn ghost" data-action="plex-cancel">Cancel</button></div>`;
+  return head("") + `
+    <div class="row" style="margin-top:12px"><button class="btn primary" data-action="plex-signin">Sign in with Plex</button></div>
+    <details class="ob-details" style="margin-top:12px"><summary>Use a server address and token instead</summary>
+      <form class="row" data-form="plex" style="margin-top:10px;flex-wrap:wrap">
+        <input class="input" name="url" placeholder="http://192.168.1.20:32400" autocomplete="off" spellcheck="false" required style="flex:1;min-width:220px">
+        <input class="input" name="token" type="password" placeholder="X-Plex-Token" autocomplete="off" spellcheck="false" required style="flex:1;min-width:180px">
+        <button class="btn" type="submit">Connect</button>
+      </form>
+      <p class="faint" style="font-size:12px;margin-top:8px">Find the token in Plex Web: open any episode → ⋯ → Get Info → View XML; it's the <span class="mono">X-Plex-Token</span> at the end of the address.</p>
+    </details>`;
+}
+function repaintPlex(p) {
+  const el = $("#plex-setting");
+  if (el) el.innerHTML = plexSetting(p);
+}
+const refreshPlex = () => api("/api/plex").then(repaintPlex).catch(() => {});
+let plexPoll = 0;
+actions["plex-signin"] = async (b) => {
+  b.disabled = true;
+  try {
+    const pin = await post("/api/plex/pin");
+    window.open(pin.url, "_blank", "noopener");
+    plexFlow = { state: "waiting" };
+    repaintPlex({});
+    const run = ++plexPoll, until = Date.now() + 10 * 60 * 1000;
+    while (plexPoll === run && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 2000));
+      if (plexPoll !== run) return;
+      const r = await api(`/api/plex/pin/${pin.id}`);
+      if (r.status === "waiting") continue;
+      if (r.status === "choose") { plexFlow = { state: "choose", servers: r.servers }; return repaintPlex({}); }
+      plexFlow = null;
+      if (r.status === "connected") { toast(`Connected to ${r.server}. Importing your Plex history…`); return refreshPlex(); }
+      break; // expired
+    }
+    if (plexPoll === run) { plexFlow = null; repaintPlex({}); toast("The Plex sign-in timed out. Try again.", { kind: "error" }); }
+  } catch (e) { plexFlow = null; repaintPlex({}); fail(e); }
+};
+actions["plex-cancel"] = () => { plexPoll++; plexFlow = null; repaintPlex({}); };
+actions["plex-choose"] = async (b) => {
+  try { const p = await post("/api/plex/server", { id: b.dataset.id }); plexFlow = null; repaintPlex(p); toast(`Connected to ${p.server}. Importing your Plex history…`); }
+  catch (e) { fail(e); }
+};
+actions["plex-sync"] = async (b) => {
+  b.disabled = true;
+  try { const p = await post("/api/plex/sync"); repaintPlex(p); const r = p.last_result; toast(r?.episodes_marked ? `Marked ${plural(r.episodes_marked, "episode")} from Plex` : "Up to date with Plex"); }
+  catch (e) { fail(e); refreshPlex(); }
+};
+actions["plex-disconnect"] = async () => {
+  const ok = await ask({ title: "Disconnect Plex?", body: "TV Tracker stops reading your Plex plays. Episodes already marked stay marked.",
+    actions: [{ label: "Cancel", value: false }, { label: "Disconnect", value: true, kind: "primary" }] });
+  if (!ok) return;
+  try { repaintPlex(await api("/api/plex", { method: "DELETE" })); } catch (e) { fail(e); }
+};
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest("[data-form=plex]");
+  if (!form) return;
+  e.preventDefault();
+  const btn = form.querySelector("button");
+  btn.disabled = true;
+  try { const p = await post("/api/plex/connect", { url: form.url.value, token: form.token.value }); repaintPlex(p); toast(`Connected to ${p.server}. Importing your Plex history…`); }
+  catch (err) { fail(err); btn.disabled = false; }
+});
+
+// ---- importing files (settings + onboarding): CSV/JSON lists and Netflix history
+async function importFile(file) {
+  const text = await file.text();
+  let body;
+  try { body = /^\s*[[{]/.test(text) ? (() => { const j = JSON.parse(text); return { shows: Array.isArray(j) ? j : j.shows }; })() : { csv: text }; }
+  catch { throw new Error("That file isn't valid JSON."); }
+  toast(`Importing ${file.name}…`, { timeout: 120000 });
+  try {
+    return await post("/api/import", body);
+  } catch (e) {
+    if (e.code !== "NETFLIX_PROFILE") throw e;
+    // the full Netflix data download covers every profile on the account
+    const profile = await ask({ title: "Whose viewing history?", body: "This Netflix file has several profiles. Import one of them.",
+      actions: [...e.data.profiles.map((p) => ({ label: p, value: p })), { label: "Cancel", value: null, kind: "ghost" }] });
+    if (!profile) return null;
+    toast(`Importing ${profile}'s history…`, { timeout: 120000 });
+    return post("/api/import", { ...body, profile });
+  }
+}
+const importSummary = (r) => `Imported ${plural(r.added, "new show")} and ${plural(r.episodes_marked, "watched episode")}` +
+  `${r.failed ? ` · ${r.failed} not found` : ""}${r.skipped ? ` · ${plural(r.skipped, "movie")} skipped` : ""}`;
+changeHandlers["import-file"] = async (el) => {
+  const file = el.files[0];
+  el.value = "";
+  if (!file) return;
+  try { const r = await importFile(file); if (r) { toast(importSummary(r)); cache.clear(); } } catch (e) { fail(e); }
+};
+
 function syncLabel(s) {
   if (s.running) return `Syncing ${s.done}/${s.total}…`;
   if (s.lastRun) return `Last synced ${fmt.ago(s.lastRun)}${s.error ? ` · last error: ${s.error}` : ""}`;
@@ -1287,6 +1411,7 @@ function connectEvents() {
     if (finished) softRefresh();
   });
   es.addEventListener("library", softRefresh);
+es.addEventListener("plex", (e) => { if (!plexFlow) repaintPlex(JSON.parse(e.data)); });
   es.addEventListener("show", (e) => {
     const { id } = JSON.parse(e.data);
     if (current.route === "show" && Number(current.arg) === id && !dialog.open) {
@@ -1426,7 +1551,7 @@ function paintObShows() {
     <div class="ob-bottom">
       <div class="ob-imports">
         <span class="faint">Coming from somewhere else?</span>
-        <label class="btn sm ghost">Import a list (CSV or JSON)…<input type="file" accept=".csv,.json,text/csv,application/json" data-change="ob-import" hidden></label>
+        <label class="btn sm ghost">Import a list or Netflix history…<input type="file" accept=".csv,.json,text/csv,application/json" data-change="ob-import" hidden></label>
         <label class="btn sm ghost">Restore a backup…<input type="file" accept=".json,application/json" data-change="restore" hidden></label>
       </div>
       <div class="ob-go"><span id="ob-count" class="mono faint"></span><a class="btn primary lg" href="#welcome/done" id="ob-next">Continue</a></div>
@@ -1474,19 +1599,15 @@ actions["ob-pick"] = async (b) => {
 };
 changeHandlers["ob-import"] = async (el) => {
   const file = el.files[0];
-  if (!file) return;
-  const text = await file.text();
   el.value = "";
-  let body;
-  try { body = /^\s*[[{]/.test(text) ? (() => { const j = JSON.parse(text); return { shows: Array.isArray(j) ? j : j.shows }; })() : { csv: text }; }
-  catch { return fail(new Error("That file isn't valid JSON.")); }
-  toast(`Importing ${file.name}…`, { timeout: 60000 });
+  if (!file) return;
   try {
-    const r = await post("/api/import", body);
-    for (const x of r.results) if (x.ok) obPicked.set(x.id, x.name);
+    const r = await importFile(file);
+    if (!r) return;
+    for (const x of r.results) if (x.ok && x.id) obPicked.set(x.id, x.name);
     cache.delete("/api/library");
     obCount();
-    toast(`Imported ${plural(r.added, "show")} and ${plural(r.episodes_marked, "watched episode")}${r.failed ? ` · ${r.failed} not found` : ""}`);
+    toast(importSummary(r));
   } catch (e) { fail(e); }
 };
 function paintObDone() {

@@ -753,3 +753,11 @@ body.onboarding #view { max-width: 1180px; padding-top: 56px; }
 @media (prefers-reduced-motion: reduce) {
   .ob-tv, .ob-tick, .ob-done-mark, .ob-screen::after { animation: none; }
 }
+
+/* ---- connection status pill (Plex) */
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font: 600 11px/1 var(--mono);
+  letter-spacing: 0.04em; text-transform: uppercase; border: 1px solid var(--line-2); color: var(--paper-dim); white-space: nowrap; }
+.pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.ok { color: #7fd8a3; border-color: rgba(127, 216, 163, 0.35); }
+.pill.warn { color: var(--danger); border-color: rgba(255, 122, 107, 0.4); }
+#plex-setting .spin { flex: none; }

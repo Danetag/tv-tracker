@@ -158,7 +158,8 @@ const ops = [
     description:
       "Bulk-add shows and watch progress from any source (TV Time, Trakt, Letterboxd, spreadsheets, notes). Identify each show by tmdb_id, tvdb_id, imdb_id or title (+ year to disambiguate). " +
       'progress: "100%", "40%" or "S03E04" (watched through). episodes: specific ones like ["S01E01"]. Marked episodes are dated watched_at or, by default, to when they aired. ' +
-      "Safe to repeat. Use dry_run first to check how titles resolve.",
+      "Safe to repeat. Use dry_run first to check how titles resolve. " +
+      "Alternatively pass csv: the text of a CSV file with those columns, or a Netflix viewing-history CSV as downloaded (recognised automatically; episodes matched by name, movies skipped).",
     params: {
       shows: {
         type: "array",
@@ -170,10 +171,14 @@ const ops = [
           },
         },
       },
+      csv: { type: "string", description: "CSV text instead of shows (including Netflix viewing history)" },
+      profile: { type: "string", description: "Netflix full data export only: which profile to import" },
       dry_run: { type: "boolean", description: "Only resolve the shows, change nothing" },
     },
-    required: ["shows"],
-    run: ({ shows, csv, dry_run }) => post("/api/import", { shows, csv, dry_run }),
+    run: ({ shows, csv, profile, dry_run }) => {
+      if (!shows && typeof csv !== "string") throw new Error("Pass shows or csv.");
+      return post("/api/import", csv !== undefined ? { csv, profile, dry_run } : { shows, dry_run });
+    },
   },
   {
     name: "add_show",
@@ -264,6 +269,15 @@ const ops = [
     name: "sync",
     description: "Refresh every show's episodes and air dates from TMDB now (normally automatic every hour).",
     run: async () => post("/api/sync", {}),
+  },
+  {
+    name: "plex",
+    description: "Plex connection: status (default), or sync: check Plex's play history now and mark new plays watched (normally automatic every 15 minutes). Connect Plex in the app's Settings.",
+    params: { action: { type: "string", enum: ["status", "sync"] } },
+    run: async ({ action = "status" }) => {
+      const p = action === "sync" ? await post("/api/plex/sync", {}) : await get("/api/plex");
+      return { connected: p.connected, server: p.server, last_sync: p.last_sync ? new Date(p.last_sync).toISOString() : null, last_result: p.last_result, error: p.error };
+    },
   },
   {
     name: "settings",

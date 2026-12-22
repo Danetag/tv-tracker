@@ -14,7 +14,8 @@ const sync = require("./sync");
 const taste = require("./taste");
 const { route, httpError, num, createServer } = require("./http");
 const { recommendations, remember, seenFeatures, SKIP_GENRES } = require("./recommend");
-const { parseCsv } = require("./csv");
+const { createImporter, csvRows } = require("./importer");
+const plex = require("./plex");
 
 // First run with a key in .env: move it into the DB so the packaged app has it.
 if (!settings.get("tmdb_api_key") && process.env.TMDB_API_KEY && !process.env.TMDB_API_KEY.includes("paste_your")) {
@@ -435,100 +436,22 @@ route("POST", "/api/shows/:id/seasons/:season/watched", async ({ params, body })
   return { ok: true, changed, library: libraryFor(id), up_next: upNextFor(id) };
 });
 
-// ---- bulk import: the way agents and scripts bring in data from anywhere ----------
-// body: { shows: [{ tmdb_id | tvdb_id | imdb_id | title, year?, status?, progress?, episodes?, watched_at? }], dry_run? }
-//   progress: "100%" | "40%" | "S03E04" (watched through)      episodes: [[season, episode], ...] or ["S01E02", ...]
-//   watched_at: ISO date for the marked episodes (default: each episode's air date)
-// CSV columns: title, year, tmdb_id, tvdb_id, imdb_id, progress, status, episodes ("S01E01 S01E02"), watched_at
-function csvRows(text) {
-  return parseCsv(text).map((r) => {
-    const row = {};
-    for (const [k, v] of Object.entries(r)) if (v !== "") row[k] = ["tmdb_id", "tvdb_id", "year"].includes(k) ? Number(v) : v;
-    if (row.episodes) row.episodes = row.episodes.split(/[\s;|,]+/).filter(Boolean);
-    return row;
-  });
-}
-async function resolveShow(r) {
-  if (r.tmdb_id) return Number(r.tmdb_id);
-  if (r.tvdb_id) { const f = await tmdb.findByTvdbId(Number(r.tvdb_id)); if (f.tv_results?.[0]) return f.tv_results[0].id; }
-  if (r.imdb_id) { const f = await tmdb.findByImdbId(String(r.imdb_id)); if (f.tv_results?.[0]) return f.tv_results[0].id; }
-  if (r.title) {
-    // TMDB's first hit isn't always right ("Dark" → "Dark Shadows"): prefer exact titles,
-    // then the matching year, then the best-known show
-    const norm = (t) => String(t || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, " ").trim();
-    const want = norm(r.title), y = Number(r.year);
-    const res = (await tmdb.search(String(r.title))).results || [];
-    const score = (x) =>
-      (norm(x.name) === want || norm(x.original_name) === want ? 100 : norm(x.name).startsWith(want) ? 10 : 0) +
-      (y && Number((x.first_air_date || "").slice(0, 4)) === y ? 50 : 0) +
-      Math.log10((x.vote_count || 0) + 1);
-    return res.slice(0, 10).sort((a, b) => score(b) - score(a))[0]?.id ?? null;
-  }
-  return null;
-}
-const parseEp = (x) => {
-  if (Array.isArray(x)) return [Number(x[0]), Number(x[1])];
-  const m = String(x).toUpperCase().match(/^S(\d+)\s*E(\d+)$/);
-  return m ? [Number(m[1]), Number(m[2])] : null;
-};
-route("POST", "/api/import", async ({ body }) => {
-  let rows = Array.isArray(body.shows) ? body.shows : [];
-  if (typeof body.csv === "string") rows = csvRows(body.csv);
-  if (!rows.length) throw httpError(400, "Nothing to import: send { shows: [...] }");
-  if (rows.length > 2000) throw httpError(400, "At most 2000 shows per request");
-  const STATUSES = ["following", "archived", "interested", "dropped"];
-  const results = [];
-  let added = 0, marked = 0;
-  for (const r of rows) {
-    const label = r.title || r.tmdb_id || r.tvdb_id || r.imdb_id;
-    try {
-      const id = await resolveShow(r);
-      if (!id) { results.push({ input: label, ok: false, error: "not found on TMDB" }); continue; }
-      const status = STATUSES.includes(r.status) ? r.status : "following";
-      const existed = !!stmt.getShow.get(id);
-      if (body.dry_run) {
-        const d = await tmdb.showDetails(id);
-        results.push({ input: label, ok: true, id, name: d.name, year: (d.first_air_date || "").slice(0, 4), exists: existed });
-        continue;
-      }
-      // existing shows keep their status unless one is given explicitly
-      await ensureTracked(id, existed && !r.status ? null : status);
-      if (!existed) added++;
-      await ensureSynced(id);
-      const aired = db.prepare(`SELECT season_number, episode_number, air_date FROM episodes
-        WHERE show_id = ? AND season_number > 0 AND air_date IS NOT NULL AND air_date <= ?
-        ORDER BY season_number, episode_number`).all(id, today());
-      let eps = [];
-      const p = String(r.progress ?? "").trim().toUpperCase();
-      const pct = p.match(/^(\d+(?:\.\d+)?)%$/);
-      if (pct) eps = aired.slice(0, Math.round((aired.length * Math.min(100, Number(pct[1]))) / 100));
-      else if (parseEp(p)) {
-        const [s, e] = parseEp(p);
-        eps = aired.slice(0, aired.findIndex((x) => x.season_number === s && x.episode_number === e) + 1);
-      }
-      if (Array.isArray(r.episodes)) {
-        const want = new Set(r.episodes.map(parseEp).filter(Boolean).map(([s, e]) => epKey(s, e)));
-        eps = eps.concat(aired.filter((x) => want.has(epKey(x.season_number, x.episode_number))));
-      }
-      const at = r.watched_at ? new Date(r.watched_at) : null;
-      if (at && isNaN(at)) throw httpError(400, `Bad watched_at: ${r.watched_at}`);
-      let n = 0;
-      tx(() => {
-        for (const e of eps)
-          n += stmt.markWatchedAt.run({
-            show_id: id, season_number: e.season_number, episode_number: e.episode_number,
-            watched_at: at ? at.toISOString().slice(0, 19).replace("T", " ") : e.air_date + " 20:00:00",
-          }).changes;
-      });
-      marked += n;
-      results.push({ input: label, ok: true, id, name: stmt.getShow.get(id).name, added: !existed, episodes_marked: n });
-    } catch (e) {
-      results.push({ input: label, ok: false, error: e.message || String(e) });
-    }
-  }
-  if (!body.dry_run) bump();
-  return { added, episodes_marked: marked, failed: results.filter((x) => !x.ok).length, results };
+// ---- bulk import (server/importer.js): files, Netflix history, Plex, agents
+const importer = createImporter({ ensureTracked, ensureSynced, today, onChange: () => bump() });
+route("POST", "/api/import", ({ body }) => {
+  const rows = typeof body.csv === "string" ? csvRows(body.csv, { profile: body.profile }) : body.shows;
+  return importer.importRows(rows, { dry_run: !!body.dry_run });
 });
+
+// ---- Plex (server/plex.js): watched-state sync from a Plex Media Server
+const plexBump = () => sse("plex", plex.status());
+route("GET", "/api/plex", () => plex.status());
+route("POST", "/api/plex/pin", () => plex.startPin());
+route("GET", "/api/plex/pin/:id", async ({ params }) => { const r = await plex.checkPin(params.id); plexBump(); return r; });
+route("POST", "/api/plex/server", async ({ body }) => { const r = await plex.choose(String(body.id || "")); plexBump(); return r; });
+route("POST", "/api/plex/connect", async ({ body }) => { const r = await plex.connectManual(body); plexBump(); return r; });
+route("POST", "/api/plex/sync", async () => { const r = await plex.syncNow().finally(plexBump); return r; });
+route("DELETE", "/api/plex", () => { const r = plex.disconnect(); plexBump(); return r; });
 
 route("GET", "/api/history", ({ query }) => {
   const limit = Math.min(200, Number(query.get("limit")) || 60);
@@ -651,6 +574,7 @@ route("GET", "/api/settings", () => {
     notify: settings.get("notify", "1") === "1",
     db_path: DB_PATH,
     sync: sync.status(),
+    plex: plex.status(),
     version: require("../package.json").version,
   };
 });
@@ -737,6 +661,7 @@ function start({ port = Number(process.env.PORT ?? 4321), host = process.env.TVT
         process.once("exit", cleanup);
       } catch {}
       sync.start();
+      plex.start({ importRows: (rows) => importer.importRows(rows) });
       setTimeout(() => taste.backfillDismissed().then(bump).catch(() => {}), 3000);
       resolve(actual);
     });

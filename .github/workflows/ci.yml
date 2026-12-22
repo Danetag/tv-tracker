@@ -5,19 +5,29 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         node: [22, 24]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
       - name: Syntax check
-        run: for f in server/*.js electron/*.js public/*.js cli/*.js; do node --check "$f"; done
+        run: for f in server/*.js electron/*.js public/*.js cli/*.js test/*.js; do node --check "$f"; done
       - name: Tests
         run: npm test

@@ -136,7 +136,7 @@ function createServer() {
       const status = e.status >= 400 && e.status < 500 ? e.status : e.code === "NO_KEY" ? 412 : 500;
       if (status === 500) console.error(req.method, req.url, e);
       if (res.headersSent) return res.destroy();
-      send(res, status, JSON.stringify({ error: e.message || String(e), code: e.code }));
+      send(res, status, JSON.stringify({ error: e.message || String(e), code: e.code, ...(e.profiles ? { profiles: e.profiles } : {}) }));
     });
   });
 }
