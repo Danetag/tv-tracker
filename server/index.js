@@ -13,7 +13,7 @@ const tmdb = require("./tmdb");
 const sync = require("./sync");
 const taste = require("./taste");
 const { route, httpError, num, createServer } = require("./http");
-const { recommendations, remember, seenFeatures, SKIP_GENRES } = require("./recommend");
+const { recommendations, remember, seenFeatures, passedTitles, sameTitle, SKIP_GENRES } = require("./recommend");
 const { createImporter, csvRows } = require("./importer");
 const plex = require("./plex");
 const jellyfin = require("./jellyfin");
@@ -193,16 +193,17 @@ const currentModel = () => (modelMemo.v === libVersion ? modelMemo.m : (modelMem
 function mapTmdbList(results, { hideTracked = false, curate = false } = {}) {
   const tracked = new Map(stmt.allTrackedShowIds.all().map((r) => [r.id, r.list_status]));
   const dismissed = hideTracked ? new Set(stmt.dismissedShowIds.all().map((r) => r.show_id)) : null;
+  const passed = hideTracked ? passedTitles() : null;
   for (const r of results || []) remember(r);
   if (curate) {
     // Explore shelves: drop news/talk/soap and anything your taste clearly rejects
     const m = currentModel();
-    const scored = (results || []).filter((r) => !(r.genre_ids || []).some((g) => SKIP_GENRES.has(g))).map((r) => ({ r, t: taste.tasteScore(m, taste.featuresOf(r)) }));
+    const scored = (results || []).filter((r) => !(r.genre_ids || []).some((g) => SKIP_GENRES.has(g))).map((r) => ({ r, t: taste.tasteScore(m, taste.withFacts(taste.featuresOf(r), r.id)) }));
     const typical = taste.typicalScore(scored.map((x) => x.t));
-    results = scored.filter((x) => x.t - typical > -1.5).map((x) => x.r);
+    results = scored.filter((x) => x.t - typical > -0.75).map((x) => x.r);
   }
   return (results || [])
-    .filter((r) => r.name && (!hideTracked || (!tracked.has(r.id) && !dismissed.has(r.id))))
+    .filter((r) => r.name && (!hideTracked || (!tracked.has(r.id) && !dismissed.has(r.id) && !passed.has(sameTitle(r.name)))))
     .map((r) => ({
       id: r.id,
       name: r.name,
@@ -553,6 +554,7 @@ route("POST", "/api/shows/:id/dismiss", ({ params, body }) => {
   const f = seenFeatures.get(id);
   if (f) db.prepare(`UPDATE dismissed_shows SET features = ? WHERE show_id = ?`).run(JSON.stringify(f), id);
   else taste.backfillDismissed().catch(() => {});
+  taste.ensureFacts([id]).catch(() => {});
   bump();
   return { ok: true };
 });
@@ -703,7 +705,12 @@ function start({ port = Number(process.env.PORT ?? 4321), host = process.env.TVT
       sync.start();
       plex.start({ importRows: (rows) => importer.importRows(rows), onChange: plexBump });
       jellyfin.start({ importRows: (rows) => importer.importRows(rows), onChange: jellyfinBump });
-      setTimeout(() => taste.backfillDismissed().then(bump).catch(() => {}), 3000);
+      setTimeout(async () => {
+        await taste.backfillDismissed().catch(() => {});
+        // themes and networks: about a minute the first time for a long history, then next to nothing
+        await taste.backfillFacts().catch(() => {});
+        bump();
+      }, 3000);
       resolve(actual);
     });
   });

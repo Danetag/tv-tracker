@@ -84,3 +84,40 @@ test("how much you watched sets how much a show counts", () => {
   assert.ok(weigh("dropped", 1) < weigh("dropped", 8), "a sampled pilot counts less than a real try");
   assert.ok(weigh("dropped", 60) < weigh("dropped", 8), "so does a show you watched for years");
 });
+
+test("themes and networks teach more than genre alone", () => {
+  const kept = [...times(30, { ...f(DRAMA), k: [1], w: [10] }), ...times(30, f(DRAMA))];
+  const m = model(kept, times(60, { ...f(DRAMA), k: [2], w: [20] }));
+  const liked = taste.tasteScore(m, { ...f(DRAMA), k: [1], w: [10] }), disliked = taste.tasteScore(m, { ...f(DRAMA), k: [2], w: [20] });
+  assert.ok(liked > 1 && disliked < -1, `${liked} ${disliked}`);
+});
+
+test("passing on a show hides its namesakes, and what you pass on stays out", async (t) => {
+  const realFetch = global.fetch;
+  t.after(() => { global.fetch = realFetch; });
+  const cand = (id, name, genre) => ({ id, name, poster_path: "/p", genre_ids: [genre], original_language: "en", first_air_date: "2021-01-01", vote_average: 8, vote_count: 900 });
+  const theme = (id) => (id === 900 ? 7 : 8);
+  global.fetch = async (u) => {
+    u = String(u);
+    const detail = u.match(/\/tv\/(\d+)\?/);
+    const body = detail
+      ? { keywords: { results: [{ id: theme(Number(detail[1])), name: "x" }] }, networks: [], created_by: [] }
+      : { results: /discover/.test(u) ? [cand(900, "Good One", DRAMA), cand(901, "Bad One", COMEDY), cand(902, "Shameless!", DRAMA)] : [] };
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  const id0 = 5000;
+  for (let i = 0; i < 60; i++) {
+    stmt.dismissShow.run({ show_id: id0 + i, name: i ? `Passed ${i}` : "Shameless", poster: null });
+    db.prepare("UPDATE dismissed_shows SET features = ? WHERE show_id = ?").run(JSON.stringify(f(COMEDY)), id0 + i);
+    db.prepare("INSERT INTO show_facts VALUES (?, ?, 0)").run(id0 + i, JSON.stringify({ k: [8] }));
+  }
+  db.prepare("DELETE FROM tmdb_cache").run();
+  require("../server/tmdb").clearMemory();
+  stmt.upsertShow.run({ id: 1, name: "Top Boy", overview: "", poster_path: "/p", backdrop_path: null,
+    first_air_date: "2020-01-01", status: "Ended", following: 1, list_status: "following" });
+  stmt.markWatchedAt.run({ show_id: 1, season_number: 1, episode_number: 1, watched_at: "2024-01-01 20:00:00" });
+  db.prepare("UPDATE shows SET genres = '[\"Drama\"]' WHERE id = 1").run();
+  const names = (await recommendations({ version: 99 })).map((r) => r.name);
+  assert.ok(names.includes("Good One"), names.join());
+  assert.ok(!names.includes("Bad One") && !names.includes("Shameless!"), names.join());
+});

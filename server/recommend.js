@@ -1,12 +1,11 @@
 // Recommendations: candidates from TMDB's "viewers also liked" graph for the shows
-// that matter most to you right now, plus well-rated shows in your genres, ranked by
+// that matter most to you right now, plus well-rated shows in your genres, themes and networks, ranked by
 // graph support + the learned taste model (taste.js) + quality.
 const { db, stmt } = require("./db");
 const tmdb = require("./tmdb");
 const taste = require("./taste");
 
 const json = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
-
 
 const GENRE_NAMES = {
   10759: "Action & Adventure", 16: "Animation", 35: "Comedy", 80: "Crime", 99: "Documentary", 18: "Drama",
@@ -15,6 +14,11 @@ const GENRE_NAMES = {
 };
 
 const MEMO_MS = 6 * 3600_000;
+const MIN_RATING = 6.8, FRONT = 300, MIN_LIST = 40;
+// TMDB lists remakes and national versions separately under one title: passing on one covers them all
+const sameTitle = (name) => String(name || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const passedTitles = () => new Set(db.prepare(`SELECT name FROM dismissed_shows`).all().map((r) => sameTitle(r.name)).filter(Boolean));
+const themeName = (s) => (s = String(s || "").replace(/\s*\(.*\)$/, ""), s.charAt(0).toUpperCase() + s.slice(1));
 let recMemo = { v: -1, t: 0, data: null };
 const seenFeatures = new Map(); // tmdb id -> features, from any list we've served (used when you dismiss)
 const remember = (r) => { if (r?.id && r.genre_ids) seenFeatures.set(r.id, taste.featuresOf(r)); };
@@ -77,6 +81,7 @@ async function recommendations({ debug = false, version = 0 } = {}) {
   if (!seeds.length) return [];
   const tracked = new Set(stmt.allTrackedShowIds.all().map((r) => r.id));
   const dismissed = new Set(stmt.dismissedShowIds.all().map((r) => r.show_id));
+  const passed = passedTitles();
   const model = taste.buildModel();
 
   const pool = new Map(); // id -> { show, graph, because: Map<seed or genre, weight> }
@@ -84,7 +89,7 @@ async function recommendations({ debug = false, version = 0 } = {}) {
   const failed = (e) => { if (e.status !== 404) failures.push(e); return {}; }; // 404: TMDB dropped the show
   const add = (r, w, because) => {
     remember(r);
-    if (!r.name || !r.poster_path || tracked.has(r.id) || dismissed.has(r.id)) return;
+    if (!r.name || !r.poster_path || tracked.has(r.id) || dismissed.has(r.id) || passed.has(sameTitle(r.name))) return;
     if ((r.vote_count || 0) < 40) return;
     if ((r.genre_ids || []).some((g) => SKIP_GENRES.has(g))) return;
     const year = Number((r.first_air_date || "").slice(0, 4));
@@ -113,36 +118,48 @@ async function recommendations({ debug = false, version = 0 } = {}) {
   const avgW = seeds.reduce((a, s) => a + s.weight, 0) / seeds.length;
   await Promise.all(
     topGenres.map(async (g) => {
-      const label = { genre: GENRE_NAMES[g] };
+      const label = { label: `Highly rated · ${GENRE_NAMES[g]}` };
       const lists = await Promise.all(
         [1, 2, 3].flatMap((page) => ["vote_average.desc", "popularity.desc"].map((sort) => tmdb.discoverGenre(g, page, sort).catch(failed)))
       );
       lists.forEach((d, li) => (d.results || []).forEach((r, i) => add(r, 0.35 * avgW * Math.max(0.2, 1 - (li * 20 + i) / 120), label)));
     })
   );
+  // 3. the networks and themes you lean towards
+  await Promise.all([...taste.favourites(model, "w", 8).map((x) => ["with_networks", x, { label: `More from ${x.name}` }]), ...taste.favourites(model, "k", 16).map((x) => ["with_keywords", x, { label: `Theme · ${themeName(x.name)}` }])]
+    .flatMap(([field, { id }, label]) => [1, 2].map(async (page) => {
+      const d = await tmdb.discoverBy(field, id, page).catch(failed);
+      (d.results || []).forEach((r, i) => add(r, 0.25 * avgW * (1 - (i + (page - 1) * 20) / 50), label));
+    })));
   // TMDB unreachable: say so, rather than "no matches"
   if (!pool.size && failures.length && failures[0].code !== "NO_KEY")
     throw failures[0].status ? failures[0] : Object.assign(new Error("Can't reach TMDB. Check your connection and try again."), { status: 502 });
 
-  // 3. rank: graph support + learned taste + quality + a nudge toward newer shows
-  const ranked = [...pool.values()].map((e) => {
-    const f = taste.featuresOf(e.show);
+  // 4. rank: graph support + learned taste + quality + a nudge toward newer shows. First roughly,
+  // then the front-runners again with their themes and networks (one TMDB call each, kept for good).
+  const rank = (entries) => entries.map((e) => {
+    const f = taste.withFacts(taste.featuresOf(e.show), e.show.id);
     const t = Math.max(-6, Math.min(6, taste.tasteScore(model, f)));
     const q = ((e.show.vote_average || 0) - 7) * ((e.show.vote_count || 0) >= 300 ? 0.6 : 0.3);
     const r = f.y >= 2018 ? 0.4 : f.y && f.y < 2000 ? -0.4 : 0;
-    const score = 1.6 * Math.log1p(e.graph) + 0.55 * t + q + r;
+    const score = 0.8 * Math.log1p(e.graph) + t + q + r;
     const source = [...e.because.entries()].sort((a, b) => b[1] - a[1])[0][0];
     return { e, score, t, source, mix: [...f.g].sort().join() };
-  });
-  ranked.sort((a, b) => b.score - a.score);
+  }).sort((a, b) => b.score - a.score);
+  const front = rank([...pool.values()].filter((e) => (e.show.vote_average || 0) >= MIN_RATING)).slice(0, FRONT);
+  await taste.ensureFacts(front.map((x) => x.e.show.id));
+  const ranked = rank(front.map((x) => x.e));
   // Only confident matches: better a short list than filler. A show your taste
   // model clearly dislikes can't ride in on graph overlap alone (kids spin-offs etc).
   // (relative filters only: absolute score cut-offs drift as the model learns)
-  const typical = taste.typicalScore(ranked.map((x) => x.t));
-  const good = ranked.filter((x) => x.t - typical > -0.25 && (x.e.show.vote_average || 0) >= 6.8);
+  // With enough passes the bar is what most of them scored, eased so it can't leave a near-empty list.
+  const least = taste.typicalScore(ranked.map((x) => x.t)) - 0.25;
+  const nth = ranked.map((x) => x.t).sort((a, b) => b - a)[MIN_LIST] ?? -Infinity;
+  const bar = model.bar == null ? least : Math.max(least, Math.min(model.bar, nth));
+  const good = ranked.filter((x) => x.t > bar);
 
   const TARGET = 72;
-  const data = (debug ? ranked.slice(0, 80) : diversify(good, TARGET)).map(({ e, score, t }) => {
+  const data = (debug ? ranked : diversify(good, TARGET)).map(({ e, score, t }) => {
     const because = [...e.because.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
     const names = (list) => list.slice(0, 2).map((s) => s.name).join(" & ");
     const watched = because.filter((s) => s.name && s.watched), saved = because.filter((s) => s.name && !s.watched);
@@ -155,7 +172,7 @@ async function recommendations({ debug = false, version = 0 } = {}) {
       vote_average: e.show.vote_average,
       list_status: null,
       because: watched.length ? names(watched) : null,
-      because_label: watched.length ? null : saved.length ? `Because you added ${names(saved)}` : `Highly rated · ${because[0].genre}`,
+      because_label: watched.length ? null : saved.length ? `Because you added ${names(saved)}` : because[0].label,
       ...(debug ? { _score: +score.toFixed(2), _taste: +t.toFixed(2), _graph: +e.graph.toFixed(2), _why: taste.explain(model, taste.featuresOf(e.show)).slice(0, 4) } : {}),
     };
   });
@@ -164,4 +181,4 @@ async function recommendations({ debug = false, version = 0 } = {}) {
   return data;
 }
 
-module.exports = { recommendations, diversify, remember, seenFeatures, SKIP_GENRES, GENRE_NAMES };
+module.exports = { recommendations, passedTitles, sameTitle, diversify, remember, seenFeatures, SKIP_GENRES, GENRE_NAMES };

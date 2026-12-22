@@ -36,7 +36,7 @@ is a single SQLite file on your computer, and show data comes from [TMDB](https:
 - **Calendar**: upcoming episodes for the shows you follow, laid out like TV listings. Netflix-style season drops are grouped into one line.
 - **My shows**: watching, not started, caught up, completed, interested, archived and dropped, with progress on every poster.
 - **Show pages**: seasons and episodes, mark one, a whole season, or "watched up to here". Where to stream it in your region.
-- **Recommendations that learn**: every show you keep, pass on, drop or mark as seen trains a small taste model (genre, language, era, rating, how well known). Recent watching counts more than old history.
+- **Recommendations that learn**: every show you keep, pass on, drop or mark as seen trains a small taste model (themes, networks, creators, genre, language, era, how well known). Recent watching counts more than old history.
 - **Stats**: episodes, time spent, completed shows, monthly and weekday activity, top genres.
 - **Native app** for macOS, Windows and Linux: unwatched-episode badge (macOS dock, Linux launchers), an optional daily "airing today" notification, keyboard shortcuts, remembers its window.
 - **Plex and Jellyfin sync**: episodes you finish in Plex or Jellyfin are checked off automatically. Sign in once; no Plex Pass needed.
