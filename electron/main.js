@@ -5,6 +5,9 @@ const path = require("path");
 const fs = require("fs");
 
 app.setName("TV Tracker");
+const isMac = process.platform === "darwin";
+// Windows shows notifications only for apps with an AppUserModelId (the installer sets the same one)
+if (process.platform === "win32") app.setAppUserModelId("dev.danetag.tvtracker");
 nativeTheme.themeSource = "dark";
 
 if (!app.requestSingleInstanceLock()) {
@@ -85,8 +88,9 @@ function createWindow() {
     show: false,
     title: "TV Tracker",
     backgroundColor: BG,
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 18, y: 20 },
+    // macOS: content runs under the traffic lights. Windows and Linux keep the native
+    // title bar (dark, from nativeTheme) and hide the menu bar until Alt is pressed.
+    ...(isMac ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 20 } } : { autoHideMenuBar: true }),
     icon: path.join(__dirname, "..", "build", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -133,7 +137,6 @@ function go(hash) {
 }
 
 function buildMenu() {
-  const isMac = process.platform === "darwin";
   const template = [
     ...(isMac
       ? [{
@@ -212,7 +215,7 @@ const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 ipcMain.on("badge", (e, n) => {
   if (!fromApp(e)) return;
   const count = Math.max(0, Math.min(9999, Math.floor(Number(n)) || 0));
-  if (process.platform === "darwin") app.dock?.setBadge(count ? String(count) : "");
+  if (isMac) app.dock?.setBadge(count ? String(count) : "");
   else app.setBadgeCount(count);
 });
 ipcMain.on("notify", (e, msg) => {
@@ -235,7 +238,7 @@ app.whenReady().then(async () => {
     applicationVersion: app.getVersion(),
     credits: "TV data from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.",
   });
-  if (process.platform === "darwin" && !app.isPackaged) app.dock?.setIcon(path.join(__dirname, "..", "build", "icon.png"));
+  if (isMac && !app.isPackaged) app.dock?.setIcon(path.join(__dirname, "..", "build", "icon.png"));
   buildMenu();
   try {
     migrateLegacyData();
@@ -253,7 +256,7 @@ app.on("activate", () => {
   if (!win && serverPort) createWindow();
 });
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+  if (!isMac) app.quit();
 });
 app.on("before-quit", () => {
   quitting = true;

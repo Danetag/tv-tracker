@@ -20,7 +20,8 @@ before(async () => {
 });
 after(() => {
   server.close();
-  fs.rmSync(dir, { recursive: true, force: true });
+  // Windows keeps the open SQLite file locked until the process exits: leave it to the OS temp cleanup
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
   setImmediate(() => process.exit(0)); // background sync timers
 });
 

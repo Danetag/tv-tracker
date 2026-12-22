@@ -1,8 +1,9 @@
 {
   "name": "tv-tracker",
   "productName": "TV Tracker",
+  "desktopName": "tv-tracker.desktop",
   "version": "2.0.0",
-  "description": "A fast, private TV show tracker for macOS. Follow shows, check off episodes, see what's airing, get recommendations that learn your taste. Data from TMDB, everything stays on your machine.",
+  "description": "A fast, private TV show tracker for macOS, Windows and Linux. Follow shows, check off episodes, see what's airing, get recommendations that learn your taste. Data from TMDB, everything stays on your machine.",
   "author": "Arnaud Tanielian",
   "license": "MIT",
   "homepage": "https://github.com/Danetag/tv-tracker#readme",
@@ -35,11 +36,14 @@
     "test": "node --test",
     "import": "node cli/tvt.js import",
     "icon": "electron build/render-icon.js",
-    "dist": "electron-builder --mac --publish never",
-    "dist:dir": "electron-builder --mac dir --publish never",
+    "dist": "electron-builder --publish never",
+    "dist:dir": "electron-builder --dir --publish never",
     "install-app": "sh scripts/install-app.sh",
     "tvt": "node cli/tvt.js",
-    "mcp": "node cli/tvt.js mcp"
+    "mcp": "node cli/tvt.js mcp",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:linux": "electron-builder --linux --publish never"
   },
   "devDependencies": {
     "electron": "^45.8.2",
@@ -85,6 +89,48 @@
       "identity": null,
       "darkModeSupport": true,
       "artifactName": "TV-Tracker-${version}-${arch}.${ext}"
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "TV-Tracker-${version}-${arch}-setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "TV Tracker"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "AudioVideo",
+      "synopsis": "A fast, private TV show tracker",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "TV-Tracker-${version}-${arch}.${ext}",
+      "syncDesktopName": true
     },
     "dmg": {
       "title": "TV Tracker"
