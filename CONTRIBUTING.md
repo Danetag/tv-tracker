@@ -11,7 +11,7 @@ Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 
 ## Setup
 
-You need Node 22.13 or newer (for the built-in `node:sqlite`) and a free [TMDB API key](https://www.themoviedb.org/settings/api).
+You need Node 22.13 or newer (for the built-in `node:sqlite`); `.nvmrc` pins Node 24, the version Electron bundles, so `nvm use` picks it up and a free [TMDB API key](https://www.themoviedb.org/settings/api).
 
 ```sh
 git clone https://github.com/Danetag/tv-tracker.git
@@ -49,7 +49,7 @@ and `node:sqlite`), `public/` is the UI (vanilla JS, no build step), `electron/`
 3. Run `npm test`.
 4. Open the pull request and fill in the template. Screenshots for anything visual.
 
-CI runs the tests on macOS and Linux with Node 22 and 24. `main` is protected: every pull request needs CI to pass
+CI runs the tests on Linux with Node 22 and 24 (both required), and on macOS with Node 24 (informational). `main` is protected: every pull request needs CI to pass
 and one approving review before it's merged.
 
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).

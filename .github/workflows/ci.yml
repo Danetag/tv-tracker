@@ -8,19 +8,25 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded runs on pull requests only: every push to main gets a full result.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
+    # Linux: Node 24 is what Electron bundles (and .nvmrc), Node 22.13 is the oldest the CLI supports.
+    # macOS runs too, but never blocks a merge: hosted Mac runners are often unavailable.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: [22, 24]
+        include:
+          - { os: ubuntu-latest, node: 22 }
+          - { os: ubuntu-latest, node: 24 }
+          - { os: macos-latest, node: 24, optional: true }
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional == true }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
