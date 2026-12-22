@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+.env
+*.log
+.DS_Store
+
+# personal, local-only files
+SPEC.md
+seed.js

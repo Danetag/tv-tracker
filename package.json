@@ -1,0 +1,102 @@
+{
+  "name": "tv-tracker",
+  "productName": "TV Tracker",
+  "version": "2.0.0",
+  "description": "A fast, private TV show tracker for macOS. Follow shows, check off episodes, see what's airing, get recommendations that learn your taste. Data from TMDB, everything stays on your machine.",
+  "author": "Arnaud Tanielian",
+  "license": "MIT",
+  "homepage": "https://github.com/Danetag/tv-tracker#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Danetag/tv-tracker.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Danetag/tv-tracker/issues"
+  },
+  "keywords": [
+    "tv",
+    "tv-shows",
+    "tracker",
+    "tmdb",
+    "electron",
+    "tv-time",
+    "episodes",
+    "sqlite"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "private": true,
+  "type": "commonjs",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "serve": "node server/index.js",
+    "test": "node --test",
+    "import": "node cli/tvt.js import",
+    "icon": "electron build/render-icon.js",
+    "dist": "electron-builder --mac --publish never",
+    "dist:dir": "electron-builder --mac dir --publish never",
+    "install-app": "sh scripts/install-app.sh",
+    "tvt": "node cli/tvt.js",
+    "mcp": "node cli/tvt.js mcp"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "allowScripts": {
+    "electron": true
+  },
+  "build": {
+    "appId": "dev.danetag.tvtracker",
+    "productName": "TV Tracker",
+    "files": [
+      "electron/**",
+      "server/**",
+      "public/**",
+      "package.json",
+      "!**/*.map"
+    ],
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "asar": true,
+    "mac": {
+      "category": "public.app-category.entertainment",
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "identity": null,
+      "darkModeSupport": true,
+      "artifactName": "TV-Tracker-${version}-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "TV Tracker"
+    }
+  },
+  "bin": {
+    "tvt": "cli/tvt.js"
+  },
+  "overrides": {
+    "plist": "^5.2.2",
+    "tar": "^8.1.12",
+    "minimatch@>=7.0.0 <12.0.0": "^11.0.21",
+    "semver@>=7.0.0 <8.0.0": "^7.8.6"
+  }
+}

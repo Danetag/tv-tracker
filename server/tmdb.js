@@ -1,0 +1,149 @@
+// TMDB v3 client: two-level cache (memory LRU + SQLite), stale-while-revalidate,
+// in-flight de-duplication, a concurrency cap and 429/5xx retry.
+const { stmt, settings } = require("./db");
+
+const BASE = "https://api.themoviedb.org/3";
+const IMG = "https://image.tmdb.org/t/p";
+const HOUR = 3600_000;
+const TTL = {
+  show: 6 * HOUR,
+  season: 12 * HOUR,
+  search: 6 * HOUR,
+  discover: 6 * HOUR,
+  find: 30 * 24 * HOUR,
+  recommend: 24 * HOUR,
+};
+
+const apiKey = () => settings.get("tmdb_api_key") || process.env.TMDB_API_KEY || "";
+const hasKey = () => {
+  const k = apiKey();
+  return !!k && !k.includes("paste_your");
+};
+
+// ---- concurrency limiter ------------------------------------------------------
+const MAX_IN_FLIGHT = 8;
+let inFlight = 0;
+const waiting = [];
+async function limited(fn) {
+  if (inFlight >= MAX_IN_FLIGHT) await new Promise((r) => waiting.push(r));
+  inFlight++;
+  try {
+    return await fn();
+  } finally {
+    inFlight--;
+    waiting.shift()?.();
+  }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function tmdbFetch(path, params = {}) {
+  if (!hasKey()) throw Object.assign(new Error("Add your TMDB API key in Settings."), { code: "NO_KEY" });
+  const url = new URL(BASE + path);
+  // TMDB's settings page shows two credentials: the short v3 "API Key" and the long
+  // v4 "API Read Access Token" (a JWT). Accept either, so pasting the wrong one still works.
+  const key = apiKey().trim();
+  const headers = {};
+  if (key.startsWith("eyJ")) headers.Authorization = `Bearer ${key}`;
+  else url.searchParams.set("api_key", key);
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  for (let attempt = 0; ; attempt++) {
+    const res = await limited(() => fetch(url, { headers, signal: AbortSignal.timeout(12_000) }));
+    if (res.ok) return res.json();
+    if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+      const retryAfter = Number(res.headers.get("retry-after")) || 0;
+      await sleep(Math.max(retryAfter * 1000, 400 * 2 ** attempt));
+      continue;
+    }
+    const body = await res.text().catch(() => "");
+    const err = new Error(res.status === 401 ? "TMDB rejected the API key. Check it in Settings." : `TMDB ${path} → ${res.status} ${body.slice(0, 160)}`);
+    err.status = res.status;
+    throw err;
+  }
+}
+
+// ---- cache -------------------------------------------------------------------
+const MEM_MAX = 600;
+const mem = new Map(); // insertion order = LRU order
+const memGet = (k) => {
+  const v = mem.get(k);
+  if (v) { mem.delete(k); mem.set(k, v); }
+  return v;
+};
+const memSet = (k, v) => {
+  mem.set(k, v);
+  if (mem.size > MEM_MAX) mem.delete(mem.keys().next().value);
+};
+const pending = new Map();
+
+function refresh(key, fetcher) {
+  if (pending.has(key)) return pending.get(key);
+  const p = fetcher()
+    .then((v) => {
+      const t = Date.now();
+      stmt.setCache.run({ cache_key: key, payload: JSON.stringify(v), fetched_at: t });
+      memSet(key, { t, v });
+      return v;
+    })
+    .finally(() => pending.delete(key));
+  pending.set(key, p);
+  return p;
+}
+
+// Returns cached data immediately when present — stale entries are refreshed
+// in the background (and served stale if TMDB is unreachable).
+async function cached(key, ttl, fetcher, { maxStale = 14 * 24 * HOUR } = {}) {
+  const now = Date.now();
+  let hit = memGet(key);
+  if (!hit) {
+    const row = stmt.getCache.get(key);
+    if (row) memSet(key, (hit = { t: row.fetched_at, v: JSON.parse(row.payload) }));
+  }
+  if (hit) {
+    const age = now - hit.t;
+    if (age < ttl) return hit.v;
+    if (age < maxStale) {
+      refresh(key, fetcher).catch(() => {});
+      return hit.v;
+    }
+  }
+  try {
+    return await refresh(key, fetcher);
+  } catch (e) {
+    if (hit) return hit.v;
+    throw e;
+  }
+}
+
+function tmdb(path, params, ttl, opts) {
+  return cached(path + JSON.stringify(params), ttl, () => tmdbFetch(path, params), opts);
+}
+
+const img = (size) => (p) => (p ? `${IMG}/${size}${p}` : null);
+
+module.exports = {
+  hasKey,
+  apiKey,
+  tmdbFetch,
+  posterUrl: img("w342"),
+  posterLarge: img("w500"),
+  backdropUrl: img("w1280"),
+  stillUrl: img("w300"),
+  logoUrl: img("w92"),
+  search: (query) => tmdb("/search/tv", { query, include_adult: false }, TTL.search),
+  trending: (page = 1) => tmdb("/trending/tv/week", page > 1 ? { page } : {}, TTL.discover),
+  popular: (page = 1) => tmdb("/tv/popular", { page }, TTL.discover),
+  topRated: (page = 1) => tmdb("/tv/top_rated", { page }, TTL.discover),
+  // details for untracked shows (tracked ones live in the episodes table)
+  showDetails: (id) => tmdb(`/tv/${id}`, { append_to_response: "watch/providers" }, TTL.show),
+  season: (id, n) => tmdb(`/tv/${id}/season/${n}`, {}, TTL.season),
+  // uncached variants used by the sync engine, which owns its own freshness
+  showDetailsFresh: (id) => tmdbFetch(`/tv/${id}`, { append_to_response: "watch/providers" }),
+  seasonFresh: (id, n) => tmdbFetch(`/tv/${id}/season/${n}`),
+  findByTvdbId: (tvdbId) => tmdb(`/find/${tvdbId}`, { external_source: "tvdb_id" }, TTL.find),
+  findByImdbId: (imdbId) => tmdb(`/find/${imdbId}`, { external_source: "imdb_id" }, TTL.find),
+  recommendations: (id, page = 1) => tmdb(`/tv/${id}/recommendations`, page > 1 ? { page } : {}, TTL.recommend),
+  // well-rated, reasonably known shows in one genre (recommendation candidates)
+  discoverGenre: (genreId, page = 1, sort = "vote_average.desc") =>
+    tmdb("/discover/tv", { with_genres: genreId, sort_by: sort, "vote_count.gte": 300, "first_air_date.gte": "2000-01-01", page }, TTL.recommend),
+  clearMemory: () => mem.clear(),
+};

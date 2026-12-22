@@ -1,0 +1,1553 @@
+"use strict";
+// TV Tracker frontend — no framework, no build. Views render from a
+// stale-while-revalidate cache, so navigation paints instantly and refreshes
+// in place; episode toggles are optimistic.
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const view = $("#view");
+const main = $("#main");
+const searchInput = $("#search");
+const isMacElectron = !!window.native && window.native.platform === "darwin";
+if (isMacElectron) document.body.classList.add("mac-electron");
+
+// ------------------------------------------------------------------ utils
+
+const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
+const pad = (n) => String(n).padStart(2, "0");
+const todayStr = () => new Date().toLocaleDateString("en-CA");
+const parseDay = (d) => new Date(d + "T12:00:00");
+const parseUtc = (s) => new Date(s.replace(" ", "T") + "Z");
+const fmt = {
+  day: (d) => parseDay(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: parseDay(d).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }),
+  long: (d) => parseDay(d).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }),
+  rel(d) {
+    const diff = Math.round((parseDay(d) - parseDay(todayStr())) / 86400000);
+    if (diff === 0) return "today";
+    if (diff === 1) return "tomorrow";
+    if (diff === -1) return "yesterday";
+    if (diff > 1 && diff < 7) return parseDay(d).toLocaleDateString(undefined, { weekday: "long" });
+    if (diff < 0 && diff > -7) return `${-diff} days ago`;
+    return fmt.day(d);
+  },
+  runtime: (m) => (!m ? "" : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${pad(m % 60)}m`),
+  ago(ts) {
+    const s = (Date.now() - ts) / 1000;
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+    return `${Math.floor(s / 86400)} d ago`;
+  },
+  n: (x) => Number(x || 0).toLocaleString(),
+};
+// collapse binge drops (same show, same day, same season) into one entry
+function groupDrops(list) {
+  const out = [];
+  for (const e of list) {
+    const last = out[out.length - 1];
+    if (last && last.show_id === e.show_id && last.air_date === e.air_date && last.season_number === e.season_number) {
+      last.last_episode = e.episode_number;
+      last.count++;
+      last.finale = last.finale || e.finale;
+      last.watched = last.watched && e.watched;
+      last.runtime = (last.runtime || 0) + (e.runtime || 0) || null;
+    } else out.push({ ...e, last_episode: e.episode_number, count: 1 });
+  }
+  return out;
+}
+const codeRange = (e) => e.count > 1
+  ? `<span class="code">S${pad(e.season_number)}<i>·</i>E${pad(e.episode_number)}–${pad(e.last_episode)}</span>`
+  : code(e.season_number, e.episode_number);
+const code = (s, e) => `<span class="code">S${pad(s)}<i>·</i>E${pad(e)}</span>`;
+const plural = (n, w) => `${fmt.n(n)} ${w}${n === 1 ? "" : "s"}`;
+
+const ICON = {
+  check: `<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
+  plus: `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`,
+  x: `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>`,
+  ext: `<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>`,
+  back: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg>`,
+};
+
+function img(src, alt = "", { name = "", cls = "", w, h } = {}) {
+  const inner = src
+    ? `<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" decoding="async"${w ? ` width="${w}" height="${h}"` : ""}>`
+    : name ? `<div class="ph-name">${esc(name)}</div>` : "";
+  return `<div class="ph ${cls}">${inner}</div>`;
+}
+// fade images in once decoded (delegated: one listener for the whole app)
+document.addEventListener("load", (e) => e.target.tagName === "IMG" && e.target.classList.add("ld"), true);
+document.addEventListener("error", (e) => e.target.tagName === "IMG" && e.target.remove(), true);
+
+// ------------------------------------------------------------------ api + cache
+
+async function api(path, { method = "GET", body, signal } = {}) {
+  const opts = { method, signal };
+  if (method !== "GET") {
+    opts.headers = { "Content-Type": "application/json" };
+    opts.body = JSON.stringify(body ?? {});
+  }
+  const r = await fetch(path, opts);
+  let data = null;
+  try { data = await r.json(); } catch {}
+  if (!r.ok) throw Object.assign(new Error(data?.error || `${r.status} ${r.statusText}`), { status: r.status, code: data?.code });
+  return data;
+}
+const post = (path, body) => api(path, { method: "POST", body });
+
+const cache = new Map(); // url -> { data, s }
+const inflight = new Map();
+function fetchFresh(url) {
+  if (inflight.has(url)) return inflight.get(url);
+  const p = api(url)
+    .then((data) => {
+      const s = JSON.stringify(data);
+      const prev = cache.get(url);
+      cache.set(url, { data, s });
+      onData(url, data);
+      return { data, changed: !prev || prev.s !== s };
+    })
+    .finally(() => inflight.delete(url));
+  inflight.set(url, p);
+  return p;
+}
+const cached = (url) => cache.get(url)?.data;
+const prefetch = (url) => { if (!cache.has(url)) fetchFresh(url).catch(() => {}); };
+function patchCache(url, fn) {
+  const c = cache.get(url);
+  if (c) { fn(c.data); c.s = JSON.stringify(c.data); }
+}
+
+// side effects of fresh data, wherever it was fetched from
+function onData(url, data) {
+  if (url === "/api/up-next") {
+    const n = data.filter((e) => e.started).length;
+    $("#count-up-next").textContent = n || "";
+    window.native?.setBadge(n);
+  }
+  if (url === "/api/library") $("#count-shows").textContent = data.filter((s) => s.list_status === "following").length || "";
+}
+
+// ------------------------------------------------------------------ routing
+
+let token = 0;
+let current = { route: "", arg: "" };
+const scrollMemo = new Map();
+
+function parseHash() {
+  const raw = location.hash.replace(/^#\/?/, "");
+  const i = raw.indexOf("/");
+  const route = (i < 0 ? raw : raw.slice(0, i)) || "up-next";
+  const arg = i < 0 ? "" : decodeURIComponent(raw.slice(i + 1));
+  return { route, arg };
+}
+const go = (hash) => { location.hash = hash; };
+
+const ROUTES = {
+  "up-next": renderUpNext,
+  calendar: renderCalendar,
+  shows: renderShows,
+  explore: renderExplore,
+  stats: renderStats,
+  settings: renderSettings,
+  welcome: renderWelcome,
+  show: renderShow,
+  search: renderSearch,
+};
+
+function route() {
+  const prevKey = current.route + "/" + current.arg;
+  scrollMemo.set(prevKey, main.scrollTop);
+  current = parseHash();
+  document.body.classList.toggle("onboarding", current.route === "welcome");
+  const navKey = current.route === "show" || current.route === "search" ? null : current.route;
+  $$("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === navKey));
+  if (current.route !== "search" && document.activeElement !== searchInput) searchInput.value = "";
+  const fn = ROUTES[current.route] || renderUpNext;
+  const myToken = ++token;
+  fn(current.arg, myToken);
+}
+
+// Paint from cache immediately (if present), then revalidate and repaint if
+// anything changed. `paint` must be idempotent.
+async function swr(urls, myToken, paint, skeleton) {
+  const have = urls.map(cached);
+  const instant = have.every((x) => x !== undefined);
+  const key = current.route + "/" + current.arg;
+  if (instant) {
+    paint(...have);
+    main.scrollTop = scrollMemo.get(key) || 0;
+  } else {
+    view.innerHTML = skeleton || skeletonGrid();
+    main.scrollTop = 0;
+  }
+  try {
+    const res = await Promise.all(urls.map(fetchFresh));
+    if (myToken !== token) return;
+    if (!instant || res.some((r) => r.changed)) {
+      const top = main.scrollTop;
+      paint(...res.map((r) => r.data));
+      main.scrollTop = instant ? top : scrollMemo.get(key) || 0;
+    }
+  } catch (e) {
+    if (myToken === token && !instant) view.innerHTML = errorView(e);
+  }
+}
+
+function skeletonGrid(kind = "poster") {
+  const cell = kind === "ep" ? `<div class="skel" style="aspect-ratio:16/9"></div>` : `<div class="skel" style="aspect-ratio:2/3"></div>`;
+  return `<div class="skel skel-title"></div><div class="${kind === "ep" ? "ep-grid" : "grid"}">${cell.repeat(kind === "ep" ? 6 : 12)}</div>`;
+}
+
+function errorView(e) {
+  if (e.code === "NO_KEY" || e.status === 412) {
+    return `<div class="empty"><h3>Add your TMDB key to get started</h3>
+      <p>TV Tracker gets show and episode data from TMDB. It needs a free API key.</p>
+      <a class="btn primary" href="#settings">Open Settings</a></div>`;
+  }
+  return `<div class="error-box"><h3>Couldn't load this page</h3><p>${esc(e.message)}</p>
+    <button class="btn" data-action="retry">Try again</button></div>`;
+}
+
+// ------------------------------------------------------------------ toasts + dialog
+
+function toast(msg, { action, kind, timeout = 5000 } = {}) {
+  const el = document.createElement("div");
+  el.className = "toast" + (kind === "error" ? " err" : "");
+  el.setAttribute("role", kind === "error" ? "alert" : "status");
+  el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action.label)}</button>` : ""}`;
+  const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 200); };
+  if (action) el.querySelector("button").onclick = () => { close(); action.fn(); };
+  $("#toasts").append(el);
+  const all = $$("#toasts .toast");
+  if (all.length > 3) all[0].remove();
+  setTimeout(close, timeout);
+}
+const fail = (e) => toast(e.message || String(e), { kind: "error" });
+
+const dialog = $("#dialog");
+function ask({ title, body, actions }) {
+  return new Promise((resolve) => {
+    dialog.innerHTML = `<h3>${esc(title)}</h3><p>${esc(body)}</p><div class="actions">${actions
+      .map((a, i) => `<button class="btn ${a.kind || ""}" value="${i}">${esc(a.label)}</button>`)
+      .join("")}</div>`;
+    const done = (v) => { dialog.close(); resolve(v); };
+    dialog.querySelectorAll("button").forEach((b) => (b.onclick = () => done(actions[Number(b.value)].value)));
+    dialog.onclose = () => resolve(null);
+    dialog.showModal();
+    dialog.querySelector(".btn.primary")?.focus();
+  });
+}
+
+// ------------------------------------------------------------------ actions (delegated)
+
+const actions = {};
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-action]");
+  if (a) {
+    e.preventDefault();
+    e.stopPropagation();
+    actions[a.dataset.action]?.(a, e);
+    return;
+  }
+  const link = e.target.closest("[data-go]");
+  if (link && !e.target.closest("a[href]")) go(link.dataset.go);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const link = e.target.closest?.("[data-go]");
+  if (link && e.target === link) { e.preventDefault(); go(link.dataset.go); }
+});
+
+// hover-prefetch show pages so they open instantly
+let hoverTimer;
+document.addEventListener("pointerover", (e) => {
+  const el = e.target.closest?.("[data-show]");
+  clearTimeout(hoverTimer);
+  if (el) hoverTimer = setTimeout(() => prefetch(`/api/shows/${el.dataset.show}`), 70);
+});
+
+actions.retry = () => route();
+
+// ------------------------------------------------------------------ UP NEXT
+
+function renderUpNext(_, t) {
+  swr(["/api/up-next", "/api/calendar?days=14"], t, paintUpNext, skeletonGrid("ep"));
+}
+
+function epCard(e) {
+  const sub = [
+    e.air_date ? `aired ${fmt.rel(e.air_date)}` : "",
+    fmt.runtime(e.runtime),
+    e.remaining > 1 ? `${e.remaining} left` : "last one",
+  ].filter(Boolean).join(" · ");
+  return `
+    <article class="ep-card" data-go="#show/${e.show_id}" data-show="${e.show_id}" data-key="${e.show_id}" tabindex="0">
+      <div class="ph">${e.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" decoding="async">` : `<div class="ph-name">${esc(e.show_name)}</div>`}
+        ${code(e.season_number, e.episode_number)}
+      </div>
+      <div class="meta">
+        <div>
+          <div class="show">${esc(e.show_name)}</div>
+          <div class="title">${esc(e.name || "TBA")}</div>
+          <div class="sub">${esc(sub)}</div>
+        </div>
+        <button class="check" data-action="upnext-watch" data-show-id="${e.show_id}" data-s="${e.season_number}" data-e="${e.episode_number}"
+          title="Mark S${pad(e.season_number)}E${pad(e.episode_number)} watched" aria-label="Mark ${esc(e.show_name)} S${e.season_number} E${e.episode_number} watched">${ICON.check}</button>
+      </div>
+    </article>`;
+}
+
+function paintUpNext(list, soon) {
+  const started = list.filter((e) => e.started);
+  const fresh = list.filter((e) => !e.started);
+  const today = todayStr();
+  const upcoming = groupDrops(soon.filter((e) => e.air_date > today || !e.watched)).slice(0, 6);
+  const head = `<header class="page-head"><div class="grow"><div class="eyebrow">${esc(new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}</div><h1>Up next</h1></div></header>`;
+
+  let body = "";
+  if (started.length) {
+    body += `<div class="ep-grid" id="upnext-grid">${started.map(epCard).join("")}</div>`;
+  } else {
+    body += `<div class="empty"><h3>You're all caught up</h3><p>Nothing aired that you haven't watched. New episodes land here the day they air.</p>
+      <a class="btn" href="#explore">Find something new</a></div>`;
+  }
+  if (upcoming.length) {
+    body += `<h2 class="section">Coming up <small>next 14 days</small><a class="link push" href="#calendar">Full calendar</a></h2>
+      <div class="strip">${upcoming.map((e) => `
+        <div class="strip-item" data-go="#show/${e.show_id}" data-show="${e.show_id}" tabindex="0">
+          ${img(e.poster, "", { w: 44, h: 66 })}
+          <div class="grow"><div class="t">${esc(e.show_name)}</div>
+            <div class="s">${codeRange(e)} ${esc(fmt.rel(e.air_date))}</div></div>
+        </div>`).join("")}</div>`;
+  }
+  if (fresh.length) {
+    body += `<h2 class="section">Not started <small>${fresh.length} on your list</small></h2>
+      <div class="strip">${fresh.map((e) => `
+        <div class="strip-item" data-go="#show/${e.show_id}" data-show="${e.show_id}" tabindex="0">
+          ${img(e.poster, "", { w: 44, h: 66 })}
+          <div class="grow"><div class="t">${esc(e.show_name)}</div><div class="s">${plural(e.remaining, "episode")}</div></div>
+          <button class="btn sm" data-action="upnext-watch" data-show-id="${e.show_id}" data-s="${e.season_number}" data-e="${e.episode_number}">Watched E1</button>
+        </div>`).join("")}</div>`;
+  }
+  view.innerHTML = head + body;
+}
+
+actions["upnext-watch"] = async (btn) => {
+  const id = Number(btn.dataset.showId), s = Number(btn.dataset.s), e = Number(btn.dataset.e);
+  const card = btn.closest(".ep-card, .strip-item");
+  btn.disabled = true;
+  btn.classList.add("on");
+  try {
+    const r = await post(`/api/shows/${id}/episodes`, { episodes: [[s, e]], watched: true });
+    afterWatchChange(id, { ...r, watchedFlag: true });
+    patchCache("/api/up-next", (list) => {
+      const i = list.findIndex((x) => x.show_id === id);
+      if (i >= 0) r.up_next ? (list[i] = r.up_next) : list.splice(i, 1);
+    });
+    onData("/api/up-next", cached("/api/up-next"));
+    const name = card?.querySelector(".show, .t")?.textContent || "";
+    if (card?.classList.contains("ep-card")) {
+      card.classList.add("leaving");
+      setTimeout(() => {
+        if (r.up_next) {
+          const tmp = document.createElement("div");
+          tmp.innerHTML = epCard(r.up_next).trim();
+          const next = tmp.firstChild;
+          next.classList.add("arriving");
+          card.replaceWith(next);
+        } else card.remove();
+        if (!$("#upnext-grid")?.children.length) paintUpNext(cached("/api/up-next") || [], cached("/api/calendar?days=14") || []);
+      }, 260);
+    } else {
+      paintUpNext(cached("/api/up-next") || [], cached("/api/calendar?days=14") || []);
+    }
+    toast(`Watched ${name} S${pad(s)}E${pad(e)}`, { action: { label: "Undo", fn: () => undoWatch(id, r.changed) } });
+  } catch (err) {
+    btn.disabled = false;
+    btn.classList.remove("on");
+    fail(err);
+  }
+};
+
+async function undoWatch(id, changed) {
+  if (!changed?.length) return;
+  try {
+    const r = await post(`/api/shows/${id}/episodes`, { episodes: changed, watched: false });
+    afterWatchChange(id, { ...r, watchedFlag: false });
+    route();
+  } catch (e) { fail(e); }
+}
+
+// keep caches coherent after any watched-state change
+function afterWatchChange(id, r) {
+  patchCache(`/api/shows/${id}`, (show) => {
+    applyChangedToShow(show, r.changed, r.watchedFlag ?? null);
+    show.library = r.library;
+    show.up_next = r.up_next;
+  });
+  patchCache("/api/library", (lib) => {
+    const i = lib.findIndex((s) => s.id === id);
+    if (r.library) i >= 0 ? (lib[i] = r.library) : lib.push(r.library);
+  });
+  prefetchSoon();
+}
+function applyChangedToShow(show, changed, watched) {
+  if (watched == null || !changed) return;
+  const set = new Set(changed.map(([s, e]) => s * 100000 + e));
+  const stamp = new Date().toISOString().slice(0, 19).replace("T", " ");
+  for (const season of show.seasons) for (const ep of season.episodes)
+    if (set.has(season.season_number * 100000 + ep.episode_number)) ep.watched_at = watched ? stamp : null;
+}
+// background refresh of aggregate views after a mutation, debounced
+let soonTimer;
+function prefetchSoon() {
+  clearTimeout(soonTimer);
+  soonTimer = setTimeout(() => ["/api/up-next", "/api/library", "/api/stats"].forEach((u) => fetchFresh(u).catch(() => {})), 600);
+}
+
+// ------------------------------------------------------------------ CALENDAR
+
+let calDays = Number(localStorage.getItem("calDays")) || 90;
+function renderCalendar(_, t) {
+  swr([`/api/calendar?days=${calDays}`], t, paintCalendar, `<div class="skel skel-title"></div>${`<div class="skel" style="height:70px;margin-bottom:10px"></div>`.repeat(6)}`);
+}
+function paintCalendar(entries) {
+  const head = `<header class="page-head"><div class="grow"><div class="eyebrow">Airing for shows you follow</div><h1>Calendar</h1></div>
+    <div class="segmented" role="group" aria-label="Range">${[30, 90, 180].map((d) => `<button class="${d === calDays ? "on" : ""}" data-action="cal-range" data-days="${d}">${d} days</button>`).join("")}</div></header>`;
+  $("#count-calendar").textContent = entries.filter((e) => e.air_date === todayStr()).length || "";
+  if (!entries.length) {
+    view.innerHTML = head + `<div class="empty"><h3>Nothing scheduled yet</h3><p>No air dates in the next ${calDays} days for shows you follow. Networks often announce dates a few weeks out.</p><a class="btn" href="#explore">Explore shows</a></div>`;
+    return;
+  }
+  const byDay = new Map();
+  for (const e of groupDrops(entries)) (byDay.get(e.air_date) || byDay.set(e.air_date, []).get(e.air_date)).push(e);
+  const today = todayStr();
+  const days = [...byDay.entries()].map(([d, list]) => {
+    const dt = parseDay(d);
+    const rel = fmt.rel(d);
+    const dow = rel === "today" || rel === "tomorrow" ? rel : dt.toLocaleDateString(undefined, { weekday: "short" });
+    return `<section class="listing-day">
+      <div class="day-mark ${d === today ? "today" : ""}"><div class="dow">${esc(dow)}</div><div class="num">${dt.getDate()}</div><div class="mon">${esc(dt.toLocaleDateString(undefined, { month: "short", year: dt.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }))}</div></div>
+      <div class="listing">${list.map((e) => `
+        <div class="listing-row ${e.watched ? "watched" : ""}" data-go="#show/${e.show_id}" data-show="${e.show_id}" tabindex="0">
+          ${img(e.poster, "", { w: 40, h: 60 })}
+          <div class="show">${esc(e.show_name)}</div>
+          <div class="leader"></div>
+          <div class="right">${e.premiere ? `<span class="tag hot">${e.season_number === 1 ? "Series premiere" : "Premiere"}</span>` : ""}${e.finale ? `<span class="tag">Finale</span>` : ""}${codeRange(e)}</div>
+          <div class="sub"><span>${esc(e.count > 1 ? `${e.count} episodes drop` : e.name || "TBA")}</span>${e.networks[0] ? `<span class="net">${esc(e.networks[0])}</span>` : ""}${e.runtime ? `<span class="net">${fmt.runtime(e.runtime)}</span>` : ""}</div>
+        </div>`).join("")}</div>
+    </section>`;
+  });
+  view.innerHTML = head + days.join("");
+}
+actions["cal-range"] = (b) => {
+  calDays = Number(b.dataset.days);
+  localStorage.setItem("calDays", calDays);
+  route();
+};
+
+// ------------------------------------------------------------------ MY SHOWS
+
+const FILTERS = [
+  { key: "watching", label: "Watching", test: (s) => s.state === "watching" },
+  { key: "not_started", label: "Not started", test: (s) => s.state === "not_started" },
+  { key: "caught_up", label: "Caught up", test: (s) => s.state === "caught_up" },
+  { key: "completed", label: "Completed", test: (s) => s.state === "completed" },
+  { key: "interested", label: "Interested", test: (s) => s.state === "interested" },
+  { key: "archived", label: "Archived", test: (s) => s.state === "archived" },
+  { key: "dropped", label: "Dropped", test: (s) => s.state === "dropped" },
+  { key: "all", label: "All", test: () => true },
+];
+const SORTS = {
+  recent: { label: "Recently watched", fn: (a, b) => (b.last_watched_at || b.added_at || "").localeCompare(a.last_watched_at || a.added_at || "") },
+  name: { label: "Name", fn: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) },
+  left: { label: "Most left", fn: (a, b) => b.left - a.left },
+  next: { label: "Next airing", fn: (a, b) => (a.next_air_date || "9999").localeCompare(b.next_air_date || "9999") },
+  added: { label: "Recently added", fn: (a, b) => (b.added_at || "").localeCompare(a.added_at || "") },
+};
+let showSort = localStorage.getItem("showSort") || "recent";
+
+function renderShows(arg, t) {
+  swr(["/api/library"], t, (lib) => paintShows(lib, arg));
+}
+function paintShows(lib, arg) {
+  const counts = Object.fromEntries(FILTERS.map((f) => [f.key, lib.filter(f.test).length]));
+  const filter = FILTERS.find((f) => f.key === arg) || FILTERS.find((f) => counts[f.key]) || FILTERS[0];
+  const shows = lib.filter(filter.test).sort(SORTS[showSort].fn);
+  const chips = FILTERS.filter((f) => counts[f.key] || f.key === filter.key).map((f) =>
+    `<a class="chip ${f.key === filter.key ? "on" : ""}" href="#shows/${f.key}">${f.label} <b>${counts[f.key]}</b></a>`).join("");
+  const sort = dropdown("sort", Object.entries(SORTS).map(([k, v]) => [k, v.label]), showSort, { label: "Sort by", prefix: "Sort" });
+  const empty = {
+    watching: "Nothing in progress. Shows with unwatched aired episodes appear here.",
+    not_started: "Every show you follow has been started.",
+    caught_up: "No shows waiting on new episodes.",
+    completed: "No finished shows yet.",
+    interested: "Use “Interested” on any show to save it for later without following it.",
+    archived: "Archive a show to stop tracking it. Your history is kept and still shapes recommendations.",
+    dropped: "Shows you gave up on. History is kept, and they never drive recommendations.",
+    all: "Your library is empty. Find shows in Explore.",
+  }[filter.key];
+  view.innerHTML = `
+    <header class="page-head"><div class="grow"><div class="eyebrow">${plural(lib.length, "show")} in your library</div><h1>My shows</h1></div>${sort}</header>
+    <div class="toolbar"><div class="chips">${chips}</div></div>
+    ${shows.length ? `<div class="grid">${shows.map(libraryCard).join("")}</div>` : `<div class="empty"><p>${esc(empty)}</p><a class="btn" href="#explore">Explore</a></div>`}`;
+}
+function libraryCard(s) {
+  let sub = "", accent = false, badge = "";
+  if (s.state === "watching") { sub = `${s.left} left · ${Math.round(s.progress * 100)}%`; }
+  else if (s.state === "not_started") sub = s.aired ? `${plural(s.aired, "episode")}` : "Not aired yet";
+  else if (s.state === "caught_up") { sub = s.next_air_date ? `Next ${fmt.rel(s.next_air_date)}` : "Waiting on new season"; accent = !!s.next_air_date; }
+  else if (s.state === "completed") sub = `Completed · ${s.aired} eps`;
+  else if (s.state === "archived") sub = s.watched ? `Archived · ${s.watched}/${s.aired}` : "Archived";
+  else if (s.state === "dropped") sub = s.last_episode ? `Dropped at S${pad(s.last_episode.season)}E${pad(s.last_episode.episode)}` : "Dropped";
+  else if (s.state === "interested") sub = s.first_air_date ? s.first_air_date.slice(0, 4) : "Interested";
+  if (s.next_air_date && s.next_air_date <= addDays(todayStr(), 7) && s.list_status === "following") badge = `<span class="badge hot">${esc(fmt.rel(s.next_air_date))}</span>`;
+  const quick = s.list_status === "following"
+    ? `<button class="btn sm" data-action="set-status" data-status="archived" data-id="${s.id}">Archive</button>`
+    : `<button class="btn sm primary" data-action="set-status" data-status="following" data-id="${s.id}">${ICON.plus}Follow</button>`;
+  return `<div class="poster" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">
+    ${img(s.poster, s.name, { name: s.name }).replace(/<\/div>$/, `${s.list_status !== "interested" && s.aired ? `<div class="progress"><i style="width:${(s.progress * 100).toFixed(1)}%"></i></div>` : ""}${badge}<div class="hover-actions">${quick}</div></div>`)}
+    <div class="name">${esc(s.name)}</div><div class="sub ${accent ? "accent" : ""}">${esc(sub)}</div></div>`;
+}
+// ---- custom dropdown (replaces native <select>) ---------------------------------
+// Fires a bubbling "change" on the root with .value set, so [data-change] handlers work as before.
+function dropdown(name, options, value, { label = "", prefix = "" } = {}) {
+  const cur = options.find(([v]) => v === value) || options[0];
+  return `<div class="dd" data-change="${name}" data-value="${esc(cur[0])}">
+    <button type="button" class="dd-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(label)}">
+      ${prefix ? `<span class="dd-prefix">${esc(prefix)}</span>` : ""}<span class="dd-val">${esc(cur[1])}</span>
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg></button>
+    <ul class="dd-menu" role="listbox" tabindex="-1">${options.map(([v, l]) =>
+      `<li role="option" data-v="${esc(v)}" aria-selected="${v === cur[0]}">${esc(l)}</li>`).join("")}</ul></div>`;
+}
+let openDd = null;
+function closeDd(focus) {
+  if (!openDd) return;
+  openDd.classList.remove("open");
+  const b = openDd.querySelector(".dd-btn");
+  b.setAttribute("aria-expanded", "false");
+  if (focus) b.focus();
+  openDd = null;
+}
+function openDropdown(dd) {
+  closeDd();
+  openDd = dd;
+  dd.classList.add("open");
+  dd.querySelector(".dd-btn").setAttribute("aria-expanded", "true");
+  const menu = dd.querySelector(".dd-menu");
+  // open upward if there's no room below
+  dd.classList.toggle("up", dd.getBoundingClientRect().bottom + Math.min(menu.scrollHeight, 300) > innerHeight - 12);
+  const sel = menu.querySelector('[aria-selected="true"]') || menu.firstElementChild;
+  setActive(sel);
+  menu.focus();
+}
+function setActive(li) {
+  if (!li) return;
+  li.parentElement.querySelectorAll(".active").forEach((x) => x.classList.remove("active"));
+  li.classList.add("active");
+  li.scrollIntoView({ block: "nearest" });
+}
+function pickDd(dd, li) {
+  dd.querySelectorAll("[aria-selected]").forEach((x) => x.setAttribute("aria-selected", x === li));
+  dd.dataset.value = dd.value = li.dataset.v;
+  dd.querySelector(".dd-val").textContent = li.textContent;
+  closeDd(true);
+  dd.dispatchEvent(new Event("change", { bubbles: true }));
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".dd-btn");
+  if (btn) { const dd = btn.parentElement; dd === openDd ? closeDd() : openDropdown(dd); return; }
+  const li = e.target.closest(".dd-menu li");
+  if (li) return pickDd(li.closest(".dd"), li);
+  closeDd();
+});
+document.addEventListener("keydown", (e) => {
+  const btn = e.target.closest?.(".dd-btn");
+  if (btn && ["ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); openDropdown(btn.parentElement); return; }
+  if (!openDd || !openDd.contains(e.target)) return;
+  const items = [...openDd.querySelectorAll("li")];
+  const i = items.indexOf(openDd.querySelector("li.active"));
+  if (e.key === "ArrowDown") { e.preventDefault(); setActive(items[Math.min(items.length - 1, i + 1)]); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); setActive(items[Math.max(0, i - 1)]); }
+  else if (e.key === "Home" || e.key === "End") { e.preventDefault(); setActive(items[e.key === "Home" ? 0 : items.length - 1]); }
+  else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (items[i]) pickDd(openDd, items[i]); }
+  else if (e.key === "Escape" || e.key === "Tab") { e.stopPropagation(); closeDd(e.key === "Escape"); }
+  else if (e.key.length === 1) { const m = items.find((x) => x.textContent.toLowerCase().startsWith(e.key.toLowerCase())); if (m) setActive(m); }
+}, true);
+document.addEventListener("mouseover", (e) => { const li = e.target.closest(".dd.open li"); if (li) setActive(li); });
+addEventListener("hashchange", () => closeDd());
+
+const addDays = (d, n) => { const x = parseDay(d); x.setDate(x.getDate() + n); return x.toLocaleDateString("en-CA"); };
+
+document.addEventListener("change", (e) => {
+  const el = e.target.closest("[data-change]");
+  if (!el) return;
+  if (el.dataset.change === "sort") {
+    showSort = el.value;
+    localStorage.setItem("showSort", showSort);
+    paintShows(cached("/api/library") || [], current.arg);
+  }
+  changeHandlers[el.dataset.change]?.(el);
+});
+const changeHandlers = {};
+
+actions["set-status"] = async (btn) => {
+  const id = Number(btn.dataset.id);
+  const status = btn.dataset.status;
+  const card = btn.closest(".poster");
+  btn.disabled = true;
+  try {
+    const r = await post(`/api/shows/${id}/status`, { status });
+    patchCache("/api/library", (lib) => {
+      const i = lib.findIndex((s) => s.id === id);
+      if (r.library) i >= 0 ? (lib[i] = r.library) : lib.push(r.library);
+    });
+    patchCache(`/api/shows/${id}`, (s) => { s.list_status = status; s.library = r.library; });
+    const label = { following: "Following", archived: "Archived", interested: "Saved as interested", dropped: "Dropped" }[status];
+    const name = card?.querySelector(".name")?.textContent || "";
+    if (card) { card.classList.add("leaving"); setTimeout(() => card.remove(), 250); }
+    else route();
+    toast(`${label}${name ? `: ${name}` : ""}`);
+    prefetchSoon();
+  } catch (e) { btn.disabled = false; fail(e); }
+};
+
+// ------------------------------------------------------------------ EXPLORE
+
+let recBuffer = [];
+function renderExplore(_, t) {
+  swr(["/api/explore"], t, (data) => {
+    view.innerHTML = `
+      <header class="page-head"><div class="grow"><div class="eyebrow">Find your next show</div><h1>Explore</h1></div></header>
+      <h2 class="section">Recommended for you <small>from what you've watched</small></h2>
+      <div id="recs"><div class="grid">${`<div class="skel" style="aspect-ratio:2/3"></div>`.repeat(6)}</div></div>
+      ${shelf("Trending this week", data.trending)}
+      ${shelf("Popular right now", data.popular)}
+      ${shelf("Highest rated", data.top_rated)}`;
+    loadRecs(t);
+  });
+}
+// Cached Explore data can predate what you did since (follow, pass, remove), so every
+// list is filtered against the library and this session's passes before painting.
+const passedIds = new Set();
+function fresh(list) {
+  const lib = new Set((cached("/api/library") || []).map((x) => x.id));
+  return (list || []).filter((s) => !lib.has(s.id) && !passedIds.has(s.id));
+}
+function shelf(title, list) {
+  list = fresh(list);
+  if (!list.length) return "";
+  return `<h2 class="section">${esc(title)}</h2><div class="shelf">${list.map((s) => discoverCard(s, { dismiss: true })).join("")}</div>`;
+}
+function discoverCard(s, { dismiss = false } = {}) {
+  const year = s.first_air_date ? s.first_air_date.slice(0, 4) : "";
+  const rating = s.vote_average ? `★ ${s.vote_average.toFixed(1)}` : "";
+  const statusBadge = s.list_status ? `<span class="badge">${esc({ following: "Following", archived: "Archived", interested: "Interested", dropped: "Dropped" }[s.list_status])}</span>` : "";
+  const acts = s.list_status ? "" : `<div class="hover-actions">
+      <button class="btn sm primary" data-action="discover" data-status="following" data-id="${s.id}">${ICON.plus}Follow</button>
+      <button class="btn sm" data-action="discover" data-status="interested" data-id="${s.id}">Later</button>
+      <button class="btn sm" data-action="seen" data-id="${s.id}" title="Already watched it: counts as a show you like">Seen it</button></div>`;
+  const x = dismiss ? `<button class="x" data-action="dismiss" data-id="${s.id}" data-name="${esc(s.name)}" data-poster="${esc(s.poster || "")}" title="Not interested" aria-label="Hide ${esc(s.name)} from recommendations">${ICON.x}</button>` : "";
+  return `<div class="poster" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">
+    ${img(s.poster, s.name, { name: s.name }).replace(/<\/div>$/, `${statusBadge}${x}${acts}</div>`)}
+    <div class="name">${esc(s.name)}</div>
+    ${s.because ? `<div class="because">Because you watched ${esc(s.because)}</div>` : s.because_label ? `<div class="because">${esc(s.because_label.replace(/^Top /, "Highly rated · "))}</div>` : `<div class="sub">${esc([year, rating].filter(Boolean).join(" · "))}</div>`}
+  </div>`;
+}
+async function loadRecs(t) {
+  const paint = (recs) => {
+    const box = $("#recs");
+    if (!box) return;
+    recs = fresh(recs);
+    recBuffer = recs.slice(18);
+    box.innerHTML = recs.length
+      ? `<div class="grid" id="rec-grid">${recs.slice(0, 18).map((s) => discoverCard(s, { dismiss: true })).join("")}</div>`
+      : `<div class="empty"><h3>No strong matches right now</h3><p>You've been through the confident picks. Follow, watch or drop a few more shows and new ones appear here.</p></div>`;
+  };
+  const have = cached("/api/recommendations");
+  if (have) paint(have);
+  try {
+    const r = await fetchFresh("/api/recommendations");
+    if (t === token && (!have || r.changed)) paint(r.data);
+  } catch (e) {
+    if (t === token && !have && $("#recs")) $("#recs").innerHTML = `<div class="error-box"><p>${esc(e.message)}</p></div>`;
+  }
+}
+actions.discover = async (btn) => {
+  const id = Number(btn.dataset.id);
+  const card = btn.closest(".poster");
+  btn.disabled = true;
+  try {
+    const r = await post(`/api/shows/${id}/status`, { status: btn.dataset.status });
+    patchCache("/api/library", (lib) => r.library && lib.push(r.library));
+    const name = card.querySelector(".name").textContent;
+    replaceRecCard(card);
+    toast(btn.dataset.status === "following" ? `Following ${name}` : `Saved ${name} for later`, {
+      action: { label: "Undo", fn: () => api(`/api/shows/${id}?hide=0`, { method: "DELETE" }).then(() => { cache.delete("/api/recommendations"); route(); }).catch(fail) },
+    });
+    prefetchSoon();
+  } catch (e) { btn.disabled = false; fail(e); }
+};
+actions.seen = async (btn) => {
+  const id = Number(btn.dataset.id);
+  const card = btn.closest(".poster, .mini-row");
+  btn.disabled = true;
+  try {
+    const r = await post(`/api/shows/${id}/seen`);
+    patchCache("/api/library", (lib) => r.library && lib.push(r.library));
+    const name = card?.querySelector(".name, span")?.textContent || "show";
+    if (card?.classList.contains("poster")) replaceRecCard(card);
+    else card?.remove();
+    toast(`Seen ${name}: counts toward your taste`, {
+      action: { label: "Undo", fn: () => api(`/api/shows/${id}?hide=0`, { method: "DELETE" }).then(() => { cache.delete("/api/recommendations"); route(); }).catch(fail) },
+    });
+    prefetchSoon();
+  } catch (e) { btn.disabled = false; fail(e); }
+};
+actions.dismiss = async (btn) => {
+  const id = Number(btn.dataset.id);
+  const card = btn.closest(".poster");
+  btn.disabled = true;
+  try {
+    await post(`/api/shows/${id}/dismiss`, { name: btn.dataset.name, poster: btn.dataset.poster });
+    passedIds.add(id);
+    replaceRecCard(card);
+    toast(`Hid ${btn.dataset.name}`, { action: { label: "Undo", fn: () => post(`/api/shows/${id}/undismiss`).then(() => { passedIds.delete(id); cache.delete("/api/recommendations"); route(); }).catch(fail) } });
+  } catch (e) { btn.disabled = false; fail(e); }
+};
+function replaceRecCard(card) {
+  card.classList.add("leaving");
+  const inRecs = card.closest("#rec-grid");
+  setTimeout(() => {
+    recBuffer = fresh(recBuffer);
+    const next = inRecs && recBuffer.shift();
+    if (next) {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = discoverCard(next, { dismiss: true }).trim();
+      card.replaceWith(tmp.firstChild);
+    } else card.remove();
+    if (inRecs && !inRecs.children.length) {
+      inRecs.outerHTML = `<div class="empty"><h3>That's all the strong matches</h3><p>Follow, watch or drop a few more shows and new ones appear here.</p></div>`;
+    }
+  }, 240);
+}
+
+// ------------------------------------------------------------------ SEARCH
+
+let searchAbort;
+let searchTimer;
+searchInput.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = searchInput.value.trim();
+  searchTimer = setTimeout(() => {
+    if (q) {
+      const hash = `#search/${encodeURIComponent(q)}`;
+      if (current.route === "search") history.replaceState(null, "", hash), route();
+      else go(hash);
+    } else if (current.route === "search") history.back();
+  }, 220);
+});
+searchInput.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { searchInput.value = ""; searchInput.blur(); if (current.route === "search") history.back(); }
+  if (e.key === "Enter") { const first = $("#view .poster"); if (first) go(first.dataset.go); }
+});
+async function renderSearch(q, t) {
+  if (searchInput.value.trim() !== q) searchInput.value = q;
+  const url = `/api/search?q=${encodeURIComponent(q)}`;
+  const head = `<header class="page-head"><div class="grow"><div class="eyebrow">Search</div><h1>“${esc(q)}”</h1></div></header>`;
+  const local = (cached("/api/library") || []).filter((s) => s.name.toLowerCase().includes(q.toLowerCase())).slice(0, 12);
+  const paint = (results) => {
+    const libIds = new Set(local.map((s) => s.id));
+    const rest = (results || []).filter((r) => !libIds.has(r.id));
+    view.innerHTML = head +
+      (local.length ? `<h2 class="section">In your library</h2><div class="grid">${local.map(libraryCard).join("")}</div>` : "") +
+      (results ? (rest.length ? `<h2 class="section">On TMDB</h2><div class="grid">${rest.map((s) => discoverCard(s)).join("")}</div>`
+        : !local.length ? `<div class="empty"><h3>No shows match “${esc(q)}”</h3><p>Check the spelling or try the original title.</p></div>` : "")
+        : `<h2 class="section">On TMDB</h2><div class="grid">${`<div class="skel" style="aspect-ratio:2/3"></div>`.repeat(6)}</div>`);
+  };
+  const have = cached(url);
+  paint(have || null);
+  if (have) return;
+  try {
+    const r = await fetchFresh(url);
+    if (t === token) paint(r.data);
+  } catch (e) { if (t === token) view.innerHTML = head + errorView(e); }
+}
+
+// ------------------------------------------------------------------ SHOW
+
+const S = { show: null, season: null };
+function renderShow(id, t) {
+  S.season = null;
+  swr([`/api/shows/${id}`], t, (show) => { S.show = show; paintShow(); }, `<div class="hero"><div class="hero-inner"><div class="skel" style="aspect-ratio:2/3"></div><div><div class="skel" style="height:52px;width:60%;margin-bottom:14px"></div><div class="skel" style="height:16px;width:40%"></div></div></div></div>`);
+}
+const today = () => todayStr();
+const isAired = (ep) => ep.air_date && ep.air_date <= today();
+
+function paintShow() {
+  const s = S.show;
+  const regular = s.seasons.filter((x) => x.season_number > 0);
+  if (S.season == null) {
+    const firstUnwatched = regular.find((x) => x.episodes.some((e) => isAired(e) && !e.watched_at));
+    S.season = (firstUnwatched || regular[regular.length - 1] || s.seasons[0])?.season_number ?? 1;
+  }
+  const facts = [
+    s.first_air_date ? s.first_air_date.slice(0, 4) : "",
+    s.status,
+    (s.networks || [])[0],
+    s.runtime ? fmt.runtime(s.runtime) : "",
+    s.vote_average ? `★ ${Number(s.vote_average).toFixed(1)}` : "",
+    regular.length ? plural(regular.length, "season") : "",
+  ].filter(Boolean);
+
+  const st = s.list_status;
+  const statusCtl = st
+    ? `<div class="segmented" role="group" aria-label="List">${[["following", "Following"], ["interested", "Interested"], ["archived", "Archived"], ["dropped", "Dropped"]]
+        .map(([k, l]) => `<button class="${st === k ? "on" : ""}" data-action="show-status" data-status="${k}">${l}</button>`).join("")}</div>
+       <button class="btn ghost sm" data-action="show-remove">Remove</button>`
+    : `<button class="btn primary" data-action="show-status" data-status="following">${ICON.plus}Follow</button>
+       <button class="btn" data-action="show-status" data-status="interested">Interested</button>
+       <button class="btn ghost" data-action="show-status" data-status="dropped" title="You started it and gave up">Dropped</button>`;
+
+  view.innerHTML = `
+    <div class="hero">
+      <div class="hero-bg">${s.backdrop ? `<img src="${esc(s.backdrop)}" alt="" decoding="async">` : ""}</div>
+      <button class="back no-drag" data-action="back">${ICON.back} Back</button>
+      <div class="hero-inner">
+        ${img(s.poster, s.name, { name: s.name, cls: "poster-lg" })}
+        <div>
+          <h1>${esc(s.name)}</h1>
+          <div class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</div>
+          <div class="actions">${statusCtl}</div>
+        </div>
+      </div>
+    </div>
+    <div class="show-body">
+      <div>
+        ${s.overview ? `<p class="overview">${esc(s.overview)}</p>` : ""}
+        ${(s.genres || []).length ? `<div class="genres">${s.genres.map((g) => `<span class="tag">${esc(g)}</span>`).join("")}</div>` : ""}
+        <div class="season-bar" id="season-bar" role="tablist"></div>
+        <div class="season-head" id="season-head"></div>
+        <div id="episodes"></div>
+      </div>
+      <aside id="show-side"></aside>
+    </div>`;
+  paintSide();
+  paintSeasons();
+}
+
+function showProgress() {
+  let aired = 0, watched = 0, leftMin = 0;
+  for (const season of S.show.seasons) {
+    if (season.season_number === 0) continue;
+    for (const e of season.episodes) if (isAired(e)) {
+      aired++;
+      if (e.watched_at) watched++;
+      else leftMin += e.runtime || S.show.runtime || 0;
+    }
+  }
+  return { aired, watched, left: aired - watched, leftMin };
+}
+function nextUnwatched() {
+  for (const season of S.show.seasons) {
+    if (season.season_number === 0) continue;
+    for (const e of season.episodes) if (isAired(e) && !e.watched_at) return { s: season.season_number, e };
+  }
+  return null;
+}
+function upcoming() {
+  for (const season of S.show.seasons) {
+    if (season.season_number === 0) continue;
+    for (const e of season.episodes) if (e.air_date && e.air_date > today()) return { s: season.season_number, e };
+  }
+  return null;
+}
+
+function paintSide() {
+  const s = S.show;
+  const p = showProgress();
+  const pct = p.aired ? Math.round((p.watched / p.aired) * 100) : 0;
+  const nu = s.up_next && s.list_status ? { s: s.up_next.season_number, e: { episode_number: s.up_next.episode_number, name: s.up_next.name } } : nextUnwatched();
+  const soon = upcoming();
+  const hours = Math.floor(p.leftMin / 60), mins = p.leftMin % 60;
+  const providers = s.providers?.list?.length
+    ? `<div class="side-card"><h3>Where to watch</h3><div class="providers">${s.providers.list.map((pr) =>
+        `<a href="${esc(s.providers.link || "#")}" target="_blank" rel="noopener" title="${esc(pr.name)}">${pr.logo ? `<img src="${esc(pr.logo)}" alt="${esc(pr.name)}" width="38" height="38">` : esc(pr.name)}</a>`).join("")}</div></div>`
+    : "";
+  $("#show-side").innerHTML = `
+    <div class="side-card big-progress">
+      <h3>Progress</h3>
+      <div class="nums"><b>${pct}%</b><span class="dim">${p.watched} of ${p.aired} aired</span></div>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <div class="faint mono" style="font-size:11.5px">${p.left ? `${plural(p.left, "episode")} left${p.leftMin ? ` · ~${hours ? `${hours}h ` : ""}${mins}m` : ""}` : p.aired ? "All caught up" : "Nothing has aired yet"}</div>
+    </div>
+    ${nu ? `<div class="side-card"><h3>Up next</h3><div class="next-up"><div class="grow">${code(nu.s, nu.e.episode_number)}<div class="t">${esc(nu.e.name || "TBA")}</div></div>
+      <button class="check" data-action="ep-toggle" data-s="${nu.s}" data-e="${nu.e.episode_number}" title="Mark watched" aria-label="Mark next episode watched">${ICON.check}</button></div></div>` : ""}
+    ${soon ? `<div class="side-card"><h3>Next airing</h3><div class="next-up"><div class="grow">${code(soon.s, soon.e.episode_number)}<div class="t">${esc(soon.e.name || "TBA")}</div>
+      <div class="faint mono" style="font-size:11.5px;margin-top:4px">${esc(fmt.long(soon.e.air_date))} · ${esc(fmt.rel(soon.e.air_date))}</div></div></div></div>` : ""}
+    ${providers}`;
+}
+
+function paintSeasons() {
+  const s = S.show;
+  $("#season-bar").innerHTML = s.seasons.map((x) => {
+    const aired = x.episodes.filter(isAired);
+    const w = aired.filter((e) => e.watched_at).length;
+    const done = aired.length && w === aired.length && x.season_number > 0;
+    return `<button class="season-tab ${x.season_number === S.season ? "on" : ""} ${done ? "done" : ""}" role="tab" aria-selected="${x.season_number === S.season}"
+      data-action="season" data-s="${x.season_number}">${esc(x.name)}${aired.length && !done && w ? `<span class="p" style="width:${(w / aired.length) * 100}%"></span>` : ""}</button>`;
+  }).join("");
+  paintEpisodes();
+}
+
+function paintEpisodes() {
+  const season = S.show.seasons.find((x) => x.season_number === S.season);
+  if (!season) { $("#episodes").innerHTML = ""; $("#season-head").innerHTML = ""; return; }
+  const aired = season.episodes.filter(isAired);
+  const w = aired.filter((e) => e.watched_at).length;
+  const all = aired.length > 0 && w === aired.length;
+  $("#season-head").innerHTML = `<div class="grow"><span class="mono faint" style="font-size:12px">${aired.length ? `${w} / ${aired.length} watched` : "Not aired yet"}${season.episodes.length > aired.length ? ` · ${season.episodes.length - aired.length} upcoming` : ""}</span></div>
+    ${aired.length ? `<button class="btn sm ${all ? "" : "primary"}" data-action="season-toggle" data-all="${all}">${all ? "Unmark season" : `${ICON.check}Mark season watched`}</button>` : ""}`;
+  $("#episodes").innerHTML = season.episodes.length ? season.episodes.map((e) => epRow(season.season_number, e)).join("") : `<div class="empty"><p>No episodes listed yet.</p></div>`;
+}
+
+function epRow(sn, e) {
+  const aired = isAired(e);
+  const w = !!e.watched_at;
+  const date = e.air_date
+    ? aired ? fmt.day(e.air_date) : `<span class="soon">Airs ${esc(fmt.rel(e.air_date))}</span>${fmt.rel(e.air_date) !== fmt.day(e.air_date) ? ` · ${fmt.day(e.air_date)}` : ""}`
+    : "No air date yet";
+  return `<div class="ep-row ${aired ? "" : "unaired"} ${w ? "is-watched" : ""}" id="ep-${sn}-${e.episode_number}">
+    <button class="check sm ${w ? "on" : ""}" data-action="ep-toggle" data-s="${sn}" data-e="${e.episode_number}" ${aired ? "" : "disabled"}
+      aria-pressed="${w}" aria-label="${w ? "Unmark" : "Mark"} episode ${e.episode_number} watched" title="${aired ? (w ? "Watched — click to unmark" : "Mark watched") : "Hasn't aired yet"}">${ICON.check}</button>
+    <div class="num">E${pad(e.episode_number)}</div>
+    <div style="min-width:0">
+      <div class="t">${esc(e.name || `Episode ${e.episode_number}`)}</div>
+      <div class="d">${date}${e.runtime ? ` · ${fmt.runtime(e.runtime)}` : ""}${w && e.watched_at ? ` · watched ${esc(parseUtc(e.watched_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}` : ""}</div>
+      ${e.overview ? `<div class="o" data-action="expand">${esc(e.overview)}</div>` : ""}
+    </div>
+    ${img(e.still, "")}
+  </div>`;
+}
+
+actions.expand = (el) => el.classList.toggle("open");
+actions.back = () => (history.length > 1 ? history.back() : go("#up-next"));
+actions.season = (b) => {
+  S.season = Number(b.dataset.s);
+  $$(".season-tab").forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-selected", on); });
+  paintEpisodes();
+};
+
+function findEp(sn, en) {
+  return S.show.seasons.find((x) => x.season_number === sn)?.episodes.find((e) => e.episode_number === en);
+}
+function setLocalWatched(list, watched) {
+  const stamp = new Date().toISOString().slice(0, 19).replace("T", " ");
+  for (const [sn, en] of list) { const e = findEp(sn, en); if (e) e.watched_at = watched ? stamp : null; }
+}
+function repaintShowParts() {
+  if (current.route !== "show" || Number(current.arg) !== S.show.id) return;
+  paintSide();
+  paintSeasons();
+}
+function commitShowCache(r) {
+  patchCache(`/api/shows/${S.show.id}`, (c) => {
+    if (c !== S.show) Object.assign(c, S.show);
+    c.library = r.library; c.up_next = r.up_next;
+    if (r.library && !c.list_status) c.list_status = r.library.list_status;
+  });
+  S.show.library = r.library;
+  S.show.up_next = r.up_next;
+  if (r.library && !S.show.list_status) { S.show.list_status = r.library.list_status; paintShow(); }
+  patchCache("/api/library", (lib) => {
+    const i = lib.findIndex((x) => x.id === S.show.id);
+    if (r.library) i >= 0 ? (lib[i] = r.library) : lib.push(r.library);
+  });
+  prefetchSoon();
+}
+
+// earlier aired-but-unwatched regular episodes before (sn, en)
+function gapBefore(sn, en) {
+  const k = sn * 100000 + en;
+  const out = [];
+  for (const season of S.show.seasons) {
+    if (season.season_number === 0) continue;
+    for (const e of season.episodes)
+      if (season.season_number * 100000 + e.episode_number < k && isAired(e) && !e.watched_at) out.push([season.season_number, e.episode_number]);
+  }
+  return out;
+}
+
+async function markEpisodes(targets, watched, label) {
+  const show = S.show;
+  let list = targets;
+  if (watched && targets.length && targets[0][0] > 0) {
+    const [sn, en] = targets.reduce((a, b) => (a[0] * 100000 + a[1] > b[0] * 100000 + b[1] ? a : b));
+    const gap = gapBefore(sn, en).filter(([s, e]) => !targets.some(([a, b]) => a === s && b === e));
+    if (gap.length) {
+      const choice = await ask({
+        title: `Watched the ${plural(gap.length, "earlier episode")} too?`,
+        body: `${show.name} has ${plural(gap.length, "aired episode")} before this one that ${gap.length === 1 ? "isn't" : "aren't"} marked watched.`,
+        actions: [{ label: "Cancel", value: null, kind: "ghost" }, { label: "Just this", value: "one" }, { label: `Mark all ${gap.length + targets.length}`, value: "all", kind: "primary" }],
+      });
+      if (!choice) return;
+      if (choice === "all") list = [...gap, ...targets];
+    }
+  }
+  setLocalWatched(list, watched);
+  repaintShowParts();
+  try {
+    const r = await post(`/api/shows/${show.id}/episodes`, { episodes: list, watched });
+    commitShowCache(r);
+    if (S.show === show) repaintShowParts();
+    const msg = list.length > targets.length || !label ? `${watched ? "Watched" : "Unmarked"} ${plural(r.changed.length, "episode")}` : label;
+    toast(msg, r.changed.length ? {
+      action: { label: "Undo", fn: () => markEpisodesRaw(show, r.changed, !watched) },
+    } : {});
+  } catch (e) {
+    setLocalWatched(list, !watched);
+    repaintShowParts();
+    fail(e);
+  }
+}
+async function markEpisodesRaw(show, list, watched) {
+  try {
+    const r = await post(`/api/shows/${show.id}/episodes`, { episodes: list, watched });
+    if (S.show === show) { setLocalWatched(list, watched); commitShowCache(r); repaintShowParts(); }
+  } catch (e) { fail(e); }
+}
+
+actions["ep-toggle"] = (b) => {
+  const sn = Number(b.dataset.s), en = Number(b.dataset.e);
+  const ep = findEp(sn, en);
+  if (!ep) return;
+  const watched = !ep.watched_at;
+  markEpisodes([[sn, en]], watched, `${watched ? "Watched" : "Unmarked"} S${pad(sn)}E${pad(en)}`);
+};
+actions["season-toggle"] = (b) => {
+  const season = S.show.seasons.find((x) => x.season_number === S.season);
+  const all = b.dataset.all === "true";
+  const list = season.episodes.filter((e) => isAired(e) && (all ? e.watched_at : !e.watched_at)).map((e) => [season.season_number, e.episode_number]);
+  if (list.length) markEpisodes(list, !all, `${all ? "Unmarked" : "Watched"} ${season.name}`);
+};
+actions["show-status"] = async (b) => {
+  const status = b.dataset.status;
+  const s = S.show;
+  if (s.list_status === status) return;
+  b.disabled = true;
+  try {
+    const r = await post(`/api/shows/${s.id}/status`, { status });
+    s.list_status = status;
+    s.library = r.library;
+    patchCache(`/api/shows/${s.id}`, (c) => { c.list_status = status; c.library = r.library; });
+    patchCache("/api/library", (lib) => {
+      const i = lib.findIndex((x) => x.id === s.id);
+      if (r.library) i >= 0 ? (lib[i] = r.library) : lib.push(r.library);
+    });
+    cache.delete("/api/recommendations");
+    paintShow();
+    prefetchSoon();
+    if (status === "dropped") {
+      const hide = await ask({
+        title: `Dropped ${s.name}`,
+        body: (showProgress().watched ? "" : "Tip: mark the episodes you did watch below so your history and stats stay accurate. ") +
+          "It won't be used for recommendations. Also hide the shows TMDB recommends because of it?",
+        actions: [{ label: "Keep them", value: false, kind: "ghost" }, { label: "Hide them", value: true, kind: "primary" }],
+      });
+      if (hide) {
+        const r2 = await post(`/api/shows/${s.id}/dismiss-related`);
+        cache.delete("/api/recommendations");
+        toast(`Dropped ${s.name} · hid ${plural(r2.hidden, "related show")}`);
+      } else toast(`Dropped ${s.name}`);
+    } else toast({ following: `Following ${s.name}`, interested: `Saved ${s.name} as interested`, archived: `Archived ${s.name}` }[status]);
+  } catch (e) { b.disabled = false; fail(e); }
+};
+actions["show-remove"] = async () => {
+  const s = S.show;
+  const w = showProgress().watched;
+  const ok = await ask({
+    title: `Remove ${s.name}?`,
+    body: (w ? `This deletes the show and your ${plural(w, "watched episode")} from your library. To keep the history, archive it instead.` : "This removes the show from your library.")
+      + " It won't be recommended again (restore it from Settings → Hidden recommendations).",
+    actions: [{ label: "Cancel", value: false, kind: "ghost" }, ...(w ? [{ label: "Archive instead", value: "archive" }] : []), { label: "Remove", value: true, kind: "danger" }],
+  });
+  if (ok === "archive") return actions["show-status"]({ dataset: { status: "archived" }, disabled: false });
+  if (!ok) return;
+  try {
+    await api(`/api/shows/${s.id}`, { method: "DELETE" });
+    cache.delete(`/api/shows/${s.id}`);
+    patchCache("/api/library", (lib) => { const i = lib.findIndex((x) => x.id === s.id); if (i >= 0) lib.splice(i, 1); });
+    toast(`Removed ${s.name}`);
+    prefetchSoon();
+    actions.back();
+  } catch (e) { fail(e); }
+};
+
+// ------------------------------------------------------------------ STATS
+
+function renderStats(_, t) {
+  swr(["/api/stats", "/api/library", "/api/history?limit=60"], t, paintStats);
+}
+function paintStats(st, lib, history) {
+  const days = Math.floor(st.minutes / 1440), hours = Math.floor((st.minutes % 1440) / 60);
+  const count = (k) => lib.filter((s) => s.state === k).length;
+  const maxM = Math.max(1, ...st.months.map((m) => m.n));
+  const maxW = Math.max(1, ...st.weekday);
+  const dows = [...Array(7)].map((_, i) => new Date(2024, 0, 7 + i).toLocaleDateString(undefined, { weekday: "short" }));
+  const maxTop = Math.max(1, ...st.top_shows.map((s) => s.episodes));
+  const groups = new Map();
+  for (const h of history) {
+    const d = parseUtc(h.watched_at).toLocaleDateString("en-CA");
+    (groups.get(d) || groups.set(d, []).get(d)).push(h);
+  }
+  view.innerHTML = `
+    <header class="page-head"><div class="grow"><div class="eyebrow">Since you started tracking</div><h1>Stats</h1></div></header>
+    <div class="stat-row">
+      <div class="stat"><b>${fmt.n(st.episodes)}</b><span>Episodes watched</span></div>
+      <div class="stat"><b>${days}<small>d</small> ${hours}<small>h</small></b><span>Time watching</span></div>
+      <div class="stat"><b>${count("completed")}</b><span>Shows completed</span></div>
+      <div class="stat"><b>${count("watching") + count("caught_up")}</b><span>Shows in progress</span></div>
+    </div>
+    <div class="cols">
+      <div class="side-card"><h3>Episodes per month</h3>
+        <div class="chart">${st.months.map((m) => `<div class="col ${m.n === maxM && m.n ? "max" : ""}" title="${m.n} episodes"><em>${m.n || ""}</em><i style="height:${(m.n / maxM) * 100}%"></i><span>${parseDay(m.month + "-15").toLocaleDateString(undefined, { month: "narrow" })}</span></div>`).join("")}</div>
+      </div>
+      <div class="side-card"><h3>By weekday · last 12 months</h3>
+        <div class="chart">${st.weekday.map((n, i) => `<div class="col ${n === maxW && n ? "max" : ""}" title="${n} episodes"><em>${n || ""}</em><i style="height:${(n / maxW) * 100}%"></i><span>${dows[i].slice(0, 2)}</span></div>`).join("")}</div>
+      </div>
+    </div>
+    <div class="cols">
+      <div class="side-card"><h3>Most watched</h3><div class="rank">${st.top_shows.map((s) => `
+        <div class="rank-row" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">${img(s.poster, "", { w: 30, h: 45 })}
+          <div><div class="t">${esc(s.name)}</div><div class="bar"><i style="width:${(s.episodes / maxTop) * 100}%"></i></div></div>
+          <span class="n">${s.episodes} eps · ${Math.round(s.minutes / 60)}h</span></div>`).join("")}</div></div>
+      <div class="side-card"><h3>Top genres</h3><div class="genres" style="margin:0">${st.top_genres.map((g) => `<span class="tag">${esc(g.name)} · ${fmt.n(g.n)}</span>`).join("")}</div></div>
+    </div>
+    <h2 class="section">History <small>recently watched</small></h2>
+    <div class="history">${[...groups.entries()].map(([d, list]) => `<div class="history-day">${esc(fmt.rel(d) === fmt.day(d) ? fmt.long(d) : `${fmt.rel(d)} · ${fmt.day(d)}`)}</div>${list.map((h) => `
+      <div class="history-row">
+        <div data-go="#show/${h.show_id}" data-show="${h.show_id}">${img(h.poster, "", { w: 30, h: 45 })}</div>
+        <div style="min-width:0"><div class="t" data-go="#show/${h.show_id}">${esc(h.show_name)}</div><div class="s">${code(h.season_number, h.episode_number)} ${esc(h.name || "")}</div></div>
+        <time>${esc(parseUtc(h.watched_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))}</time>
+        <button class="btn ghost sm" data-action="history-unwatch" data-id="${h.show_id}" data-s="${h.season_number}" data-e="${h.episode_number}" title="Unmark watched">${ICON.x}</button>
+      </div>`).join("")}`).join("") || `<div class="empty"><p>Nothing watched yet.</p></div>`}</div>`;
+}
+actions["history-unwatch"] = async (b) => {
+  const id = Number(b.dataset.id), s = Number(b.dataset.s), e = Number(b.dataset.e);
+  const row = b.closest(".history-row");
+  try {
+    const r = await post(`/api/shows/${id}/episodes`, { episodes: [[s, e]], watched: false });
+    afterWatchChange(id, { ...r, watchedFlag: false });
+    row.style.opacity = "0.35";
+    b.remove();
+    toast(`Unmarked S${pad(s)}E${pad(e)}`, { action: { label: "Undo", fn: () => post(`/api/shows/${id}/episodes`, { episodes: [[s, e]], watched: true }).then((r2) => { afterWatchChange(id, { ...r2, watchedFlag: true }); route(); }).catch(fail) } });
+  } catch (err) { fail(err); }
+};
+
+// ------------------------------------------------------------------ SETTINGS
+
+function renderSettings(_, t) {
+  swr(["/api/settings", "/api/dismissed"], t, paintSettings, `<div class="skel skel-title"></div>`);
+}
+const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+const regionName = (r) => { try { return regionNames.of(r); } catch { return r; } };
+const REGIONS = ["US", "CA", "GB", "IE", "FR", "DE", "ES", "IT", "NL", "BE", "CH", "SE", "NO", "DK", "AU", "NZ", "BR", "MX", "JP", "KR", "IN"];
+function paintSettings(st, dismissed) {
+  const sync = st.sync;
+  view.innerHTML = `
+    <header class="page-head"><div class="grow"><div class="eyebrow">TV Tracker ${esc(st.version)}</div><h1>Settings</h1></div></header>
+    <div class="settings">
+      <section class="setting ${st.has_key ? "" : "welcome"}">
+        <h3>${st.has_key ? "TMDB API key" : "Welcome — connect TMDB"}</h3>
+        <p>${st.has_key ? `Using key ending in <span class="mono">${esc(st.key_hint.slice(-4))}</span>. Paste a new one to replace it.`
+          : `Show, episode and air-date data comes from TMDB. Create a free key at themoviedb.org → Settings → API, then paste the “API Key” (v3) here.`}</p>
+        <form class="row" data-form="key">
+          <input class="input" name="key" type="password" placeholder="Paste your TMDB v3 API key" autocomplete="off" spellcheck="false" required>
+          <button class="btn primary" type="submit">Save key</button>
+          ${st.has_key ? "" : `<a class="btn ghost" href="#welcome/tmdb">Step-by-step guide</a>`}
+        </form>
+      </section>
+      <section class="setting">
+        <h3>Library sync</h3>
+        <p>Episode lists and air dates refresh in the background every hour. Ended shows are checked weekly.</p>
+        <div class="row">
+          <span class="mono faint" style="flex:1;font-size:12px" id="settings-sync">${esc(syncLabel(sync))}</span>
+          <button class="btn" data-action="sync-now" ${sync.running ? "disabled" : ""}>Refresh everything</button>
+        </div>
+      </section>
+      <section class="setting">
+        <div class="row" style="align-items:center"><div style="flex:1"><h3>Region</h3><p style="margin:0">Which streaming services “Where to watch” lists.</p></div>
+          ${dropdown("region", REGIONS.map((r) => [r, regionName(r)]).sort((a, b) => a[1].localeCompare(b[1])), st.region, { label: "Region" })}</div>
+      </section>
+      <section class="setting">
+        <div class="row" style="align-items:flex-start"><div style="flex:1"><h3>Airing-today notification</h3><p style="margin:0">Once a day when you open TV Tracker, list what's airing for shows you follow.</p></div>
+          <label class="toggle"><input type="checkbox" data-change="notify" ${st.notify ? "checked" : ""} aria-label="Airing-today notification"><i></i></label></div>
+      </section>
+      <section class="setting">
+        <h3>Backup</h3>
+        <p>Export your shows, watch history and hidden recommendations as JSON. Importing merges into your current library.</p>
+        <div class="row">
+          <a class="btn" href="/api/backup" download>Export backup</a>
+          <label class="btn ghost" style="cursor:pointer">Import backup…<input type="file" accept="application/json,.json" data-change="restore" hidden></label>
+        </div>
+      </section>
+      <section class="setting">
+        <h3>Hidden recommendations</h3>
+        <p>${dismissed.length ? `${plural(dismissed.length, "show")} you marked “not interested”. If you passed on one because you'd already watched it, click “Seen it”. That teaches recommendations you liked it.` : "Shows you hide from recommendations appear here."}</p>
+        ${dismissed.length ? `<div class="mini-list">${dismissed.map((d) => `<div class="mini-row">${img(d.poster, "", { w: 26, h: 39 })}<span>${esc(d.name || "Unknown show")}</span>
+          <button class="btn sm ghost" data-action="seen" data-id="${d.id}" title="Already watched it: counts as a show you like">Seen it</button>
+          <button class="btn sm" data-action="undismiss" data-id="${d.id}">Restore</button></div>`).join("")}</div>` : ""}
+      </section>
+      <section class="setting">
+        <h3>About</h3>
+        <dl class="kv"><dt>Data file</dt><dd>${esc(st.db_path)}</dd><dt>Data</dt><dd>This product uses the TMDB API but is not endorsed or certified by TMDB.</dd>
+          <dt>Source</dt><dd><a href="https://github.com/Danetag/tv-tracker" target="_blank" rel="noopener">github.com/Danetag/tv-tracker</a> · MIT license</dd></dl>
+      </section>
+    </div>`;
+}
+function syncLabel(s) {
+  if (s.running) return `Syncing ${s.done}/${s.total}…`;
+  if (s.lastRun) return `Last synced ${fmt.ago(s.lastRun)}${s.error ? ` · last error: ${s.error}` : ""}`;
+  return "Not synced yet";
+}
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest("[data-form=key]");
+  if (!form) return;
+  e.preventDefault();
+  const btn = form.querySelector("button");
+  btn.disabled = true;
+  try {
+    await post("/api/settings", { tmdb_api_key: form.key.value });
+    toast("TMDB key saved. Syncing your library…");
+    cache.clear();
+    route();
+  } catch (err) { fail(err); btn.disabled = false; }
+});
+changeHandlers.region = (el) => post("/api/settings", { region: el.value }).then(() => toast(`Region set to ${el.value}`)).catch(fail);
+changeHandlers.notify = (el) => post("/api/settings", { notify: el.checked }).catch(fail);
+changeHandlers.restore = async (el) => {
+  const file = el.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const r = await post("/api/restore", data);
+    toast(`Imported ${plural(r.shows, "new show")} and ${plural(r.watched, "watched episode")}`);
+    cache.clear();
+    route();
+  } catch (err) { fail(err instanceof SyntaxError ? new Error("That file isn't valid JSON.") : err); }
+  el.value = "";
+};
+actions["sync-now"] = async (b) => {
+  b.disabled = true;
+  try { await post("/api/sync", { force: true }); toast("Refreshing every show from TMDB…"); } catch (e) { fail(e); b.disabled = false; }
+};
+actions.undismiss = async (b) => {
+  try {
+    await post(`/api/shows/${b.dataset.id}/undismiss`);
+    passedIds.delete(Number(b.dataset.id));
+    b.closest(".mini-row").remove();
+    cache.delete("/api/recommendations");
+    toast("Restored to recommendations");
+  } catch (e) { fail(e); }
+};
+
+// ------------------------------------------------------------------ live updates (SSE)
+
+let lastSync = null;
+function paintSync(s) {
+  const el = $("#sync-status");
+  if (s.running) {
+    el.innerHTML = `Syncing ${s.done}/${s.total}<div class="bar"><i style="width:${s.total ? (s.done / s.total) * 100 : 0}%"></i></div>`;
+  } else {
+    el.textContent = s.lastRun ? `Synced ${fmt.ago(s.lastRun)}` : "";
+  }
+  const st = $("#settings-sync");
+  if (st) st.textContent = syncLabel(s);
+  lastSync = s;
+}
+setInterval(() => lastSync && !lastSync.running && paintSync(lastSync), 60_000);
+
+let libTimer;
+function softRefresh() {
+  clearTimeout(libTimer);
+  libTimer = setTimeout(() => {
+    if (dialog.open) return;
+    if (["up-next", "calendar", "shows", "stats"].includes(current.route)) route();
+    else prefetchSoon();
+  }, 400);
+}
+function connectEvents() {
+  const es = new EventSource("/api/events");
+  es.addEventListener("sync", (e) => {
+    const s = JSON.parse(e.data);
+    const finished = lastSync?.running && !s.running;
+    paintSync(s);
+    if (finished) softRefresh();
+  });
+  es.addEventListener("library", softRefresh);
+  es.addEventListener("show", (e) => {
+    const { id } = JSON.parse(e.data);
+    if (current.route === "show" && Number(current.arg) === id && !dialog.open) {
+      fetchFresh(`/api/shows/${id}`).then((r) => {
+        if (r.changed && current.route === "show" && Number(current.arg) === id) { S.show = r.data; paintShow(); }
+      }).catch(() => {});
+    } else cache.delete(`/api/shows/${id}`);
+  });
+  es.onerror = () => { es.close(); setTimeout(connectEvents, 3000); };
+}
+
+// ------------------------------------------------------------------ ONBOARDING
+// First launch: welcome → connect TMDB (the one real hurdle) → add a few shows → done.
+
+const OB_STEPS = [["", "Welcome"], ["tmdb", "Connect TMDB"], ["shows", "Add shows"]];
+const TMDB_FORM = [
+  ["Type of use", "Personal"],
+  ["Application name", "TV Tracker"],
+  ["Application URL", "https://github.com/Danetag/tv-tracker"],
+  ["Application summary", "A personal TV show tracker that runs on my own computer."],
+];
+function obRail(step) {
+  const i = OB_STEPS.findIndex(([k]) => k === step);
+  return `<ol class="ob-rail" aria-label="Setup steps">${OB_STEPS.map(([k, label], j) =>
+    `<li class="${j < i || step === "done" ? "done" : j === i ? "on" : ""}" ${j === i ? 'aria-current="step"' : ""}><b>${j + 1}</b>${label}</li>`).join("")}</ol>`;
+}
+const testCard = `<div class="ob-tv" aria-hidden="true"><div class="ob-ant"></div><div class="ob-screen">
+  <div class="ob-bars">${"<i></i>".repeat(7)}</div><div class="ob-strip">${"<i></i>".repeat(7)}</div>
+  <div class="ob-tick">${ICON.check}</div></div><div class="ob-feet"><i></i><i></i></div></div>`;
+
+function renderWelcome(step) {
+  view.classList.remove("fade-in"); void view.offsetWidth; view.classList.add("fade-in");
+  main.scrollTop = 0;
+  if (step === "tmdb") return paintObTmdb();
+  if (step === "shows") return paintObShows();
+  if (step === "done") return paintObDone();
+  view.innerHTML = `<div class="ob">${obRail("")}
+    <section class="ob-hero">
+      <div class="ob-copy">
+        <div class="eyebrow">TV Tracker</div>
+        <h1>Every show you watch, <em>in one place.</em></h1>
+        <p class="ob-lead">Check off episodes, see what's on tonight, and get recommendations that learn your taste. No account and no cloud: your library lives on this Mac.</p>
+        <div class="ob-actions">
+          <a class="btn primary lg" href="#welcome/tmdb">Get started</a>
+          <label class="btn ghost lg">Restore a backup…<input type="file" accept=".json,application/json" data-change="restore" hidden></label>
+        </div>
+        <p class="ob-fine">Setup takes about three minutes.</p>
+      </div>
+      ${testCard}
+    </section></div>`;
+}
+
+function paintObTmdb() {
+  const st = cached("/api/settings");
+  view.innerHTML = `<div class="ob">${obRail("tmdb")}
+    <section class="ob-split">
+      <div class="ob-copy">
+        <h1>Connect to TMDB</h1>
+        <p class="ob-lead">Show details, episodes, air dates and posters come from TMDB, a free community database. TV Tracker needs your own free API key to use it.</p>
+        <ol class="ob-steps">
+          <li><b>1</b><div><h3>Create a free TMDB account</h3>
+            <p>Already have one? Just log in.</p>
+            <a class="btn sm" href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">Open sign-up ${ICON.ext}</a></div></li>
+          <li><b>2</b><div><h3>Request an API key</h3>
+            <p>In your account settings, open <span class="mono">API</span>, choose <span class="mono">Developer</span> and accept the terms.</p>
+            <div class="row-btns"><a class="btn sm" href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Open API settings ${ICON.ext}</a></div>
+            <details class="ob-details"><summary>What to put in the form</summary>
+              <dl class="ob-form">${TMDB_FORM.map(([k, v]) => `<dt>${k}</dt><dd><span>${esc(v)}</span><button class="copy" data-action="ob-copy" data-text="${esc(v)}" aria-label="Copy ${k}">Copy</button></dd>`).join("")}</dl>
+            </details></div></li>
+          <li><b>3</b><div><h3>Paste your key here</h3>
+            <p>Either the <span class="mono">API Key</span> or the longer <span class="mono">API Read Access Token</span> works.</p>
+            <form class="ob-key">
+              <input class="input mono" id="ob-key" placeholder="Paste your key" autocomplete="off" spellcheck="false" aria-label="TMDB API key" ${st?.has_key ? `value="${esc(st.key_hint)}"` : ""}>
+              <button class="btn primary" type="submit">Connect</button>
+            </form>
+            <p class="ob-status" id="ob-status" role="status">${st?.has_key ? `<span class="ok">${ICON.check} Connected.</span> <a href="#welcome/shows">Continue</a>` : ""}</p></div></li>
+        </ol>
+      </div>
+      <figure class="ob-mock" aria-label="Where to find the key on TMDB's API page">
+        <div class="ob-mock-bar"><i></i><i></i><i></i><span>themoviedb.org/settings/api</span></div>
+        <div class="ob-mock-body">
+          <div class="ob-mock-h">API</div>
+          <div class="ob-mock-row"><div class="lbl">API Read Access Token</div><div class="val long">eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOi••••••••••••••••••••••••</div></div>
+          <div class="ob-mock-row hi"><div class="lbl">API Key</div><div class="val">3f2a8c••••••••••••••••••••91d0</div><em>copy this one</em></div>
+          <div class="ob-mock-row dim"><div class="lbl">Request an API Key</div><div class="val">Developer · Professional</div></div>
+        </div>
+        <figcaption>Your keys appear on TMDB's API page once the request is approved, usually instantly.</figcaption>
+      </figure>
+    </section>
+    <div class="ob-nav"><a class="btn ghost" href="#welcome">Back</a><a class="link-faint" href="#settings">I'll do this later</a></div></div>`;
+  const input = $("#ob-key");
+  if (!st?.has_key) setTimeout(() => input.focus({ preventScroll: true }), 250);
+  input.addEventListener("paste", () => setTimeout(() => obSubmitKey(), 0));
+  $(".ob-key").addEventListener("submit", (e) => { e.preventDefault(); obSubmitKey(); });
+}
+let obChecking = false;
+async function obSubmitKey() {
+  const input = $("#ob-key"), out = $("#ob-status");
+  const key = input.value.trim().replace(/^bearer\s+/i, "");
+  if (!key || key.startsWith("••••") || obChecking) return;
+  obChecking = true;
+  input.disabled = true;
+  out.innerHTML = `<span class="spin" aria-hidden="true"></span> Checking with TMDB…`;
+  try {
+    await post("/api/settings", { tmdb_api_key: key });
+    cache.delete("/api/settings");
+    await fetchFresh("/api/settings");
+    out.innerHTML = `<span class="ok">${ICON.check} Connected.</span> Loading shows…`;
+    $(".ob-key").classList.add("ok");
+    prefetch("/api/explore");
+    setTimeout(() => current.route === "welcome" && go("#welcome/shows"), 900);
+  } catch (e) {
+    out.innerHTML = `<span class="err">${esc(e.message)}</span> Check you copied the whole key, with no spaces.`;
+    input.disabled = false;
+    input.select();
+  } finally { obChecking = false; }
+}
+actions["ob-copy"] = async (b) => {
+  try { await navigator.clipboard.writeText(b.dataset.text); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1400); } catch { toast("Couldn't copy"); }
+};
+
+const obPicked = new Map(); // id -> name, shows added during onboarding
+function obPoster(s) {
+  const on = obPicked.has(s.id) || s.list_status;
+  return `<button class="ob-pick ${on ? "on" : ""}" data-action="ob-pick" data-id="${s.id}" data-name="${esc(s.name)}" aria-pressed="${!!on}">
+    ${img(s.poster, s.name, { name: s.name })}<span class="ob-check">${ICON.check}</span>
+    <span class="name">${esc(s.name)}</span><span class="sub">${esc((s.first_air_date || "").slice(0, 4))}</span></button>`;
+}
+function paintObShows() {
+  view.innerHTML = `<div class="ob ob-wide">${obRail("shows")}
+    <header class="ob-shows-head">
+      <div><h1>What are you watching?</h1>
+        <p class="ob-lead">Pick a few shows to follow. You can mark exactly where you are from each show's page later.</p></div>
+      <label class="search ob-search"><input type="search" id="ob-q" placeholder="Search for a show" autocomplete="off" spellcheck="false" aria-label="Search for a show"></label>
+    </header>
+    <div id="ob-grid" class="ob-grid">${`<div class="skel" style="aspect-ratio:2/3"></div>`.repeat(12)}</div>
+    <div class="ob-bottom">
+      <div class="ob-imports">
+        <span class="faint">Coming from somewhere else?</span>
+        <label class="btn sm ghost">Import a list (CSV or JSON)…<input type="file" accept=".csv,.json,text/csv,application/json" data-change="ob-import" hidden></label>
+        <label class="btn sm ghost">Restore a backup…<input type="file" accept=".json,application/json" data-change="restore" hidden></label>
+      </div>
+      <div class="ob-go"><span id="ob-count" class="mono faint"></span><a class="btn primary lg" href="#welcome/done" id="ob-next">Continue</a></div>
+    </div></div>`;
+  const fill = (list) => { const g = $("#ob-grid"); if (g) g.innerHTML = list.length ? list.slice(0, 36).map(obPoster).join("") : `<p class="faint">No shows found.</p>`; };
+  // shows already in the library (picked earlier, imported, restored) stay visible and selected, up front
+  const popular = () => Promise.all([fetchFresh("/api/library"), fetchFresh("/api/explore")]).then(([{ data: lib }, { data }]) => {
+    for (const x of lib) obPicked.set(x.id, x.name);
+    obCount();
+    const seen = new Set();
+    fill([...lib.map((x) => ({ ...x, list_status: x.list_status || "following" })), ...data.trending, ...data.popular, ...data.top_rated]
+      .filter((x) => x.poster && !seen.has(x.id) && seen.add(x.id)));
+  }).catch((e) => { const g = $("#ob-grid"); if (g) g.innerHTML = errorView(e); });
+  popular();
+  let t;
+  $("#ob-q").addEventListener("input", (e) => {
+    clearTimeout(t);
+    const q = e.target.value.trim();
+    t = setTimeout(() => (q ? api(`/api/search?q=${encodeURIComponent(q)}`).then((r) => fill(r.filter((x) => x.poster))).catch(fail) : popular()), 220);
+  });
+}
+function obCount() {
+  const n = obPicked.size, el = $("#ob-count");
+  if (el) el.textContent = n ? `${plural(n, "show")} added` : "";
+  const next = $("#ob-next");
+  if (next) next.textContent = n ? "Continue" : "Skip for now";
+}
+actions["ob-pick"] = async (b) => {
+  const id = Number(b.dataset.id);
+  const on = !b.classList.contains("on");
+  b.classList.toggle("on", on);
+  b.setAttribute("aria-pressed", on);
+  try {
+    if (on) {
+      const r = await post(`/api/shows/${id}/status`, { status: "following" });
+      obPicked.set(id, b.dataset.name);
+      patchCache("/api/library", (lib) => r.library && !lib.some((x) => x.id === id) && lib.push(r.library));
+    } else {
+      await api(`/api/shows/${id}?hide=0`, { method: "DELETE" });
+      obPicked.delete(id);
+      patchCache("/api/library", (lib) => { const i = lib.findIndex((x) => x.id === id); if (i >= 0) lib.splice(i, 1); });
+    }
+    obCount();
+  } catch (e) { b.classList.toggle("on", !on); fail(e); }
+};
+changeHandlers["ob-import"] = async (el) => {
+  const file = el.files[0];
+  if (!file) return;
+  const text = await file.text();
+  el.value = "";
+  let body;
+  try { body = /^\s*[[{]/.test(text) ? (() => { const j = JSON.parse(text); return { shows: Array.isArray(j) ? j : j.shows }; })() : { csv: text }; }
+  catch { return fail(new Error("That file isn't valid JSON.")); }
+  toast(`Importing ${file.name}…`, { timeout: 60000 });
+  try {
+    const r = await post("/api/import", body);
+    for (const x of r.results) if (x.ok) obPicked.set(x.id, x.name);
+    cache.delete("/api/library");
+    obCount();
+    toast(`Imported ${plural(r.added, "show")} and ${plural(r.episodes_marked, "watched episode")}${r.failed ? ` · ${r.failed} not found` : ""}`);
+  } catch (e) { fail(e); }
+};
+function paintObDone() {
+  localStorage.setItem("onboarded", "1");
+  const names = [...obPicked.values()];
+  view.innerHTML = `<div class="ob">${obRail("done")}
+    <section class="ob-hero ob-done">
+      <div class="ob-copy">
+        <h1>You're all set.</h1>
+        <p class="ob-lead">${names.length ? `Following ${esc(names.slice(0, 3).join(", "))}${names.length > 3 ? ` and ${names.length - 3} more` : ""}. Episodes and air dates are syncing in the background.` : "Find shows any time with search or Explore."}</p>
+        <ul class="ob-tips">
+          <li><kbd>⌘K</kbd><span>Search any show</span></li>
+          <li><span class="ob-tip-ico">${ICON.check}</span><span>Check off episodes from Up next</span></li>
+          <li><span class="ob-tip-ico">${ICON.x}</span><span>Pass on recommendations to teach them your taste</span></li>
+        </ul>
+        <div class="ob-actions"><a class="btn primary lg" href="#up-next">Open TV Tracker</a></div>
+      </div>
+      ${testCard}
+    </section></div>`;
+}
+
+// ------------------------------------------------------------------ keyboard + boot
+
+window.tvt = {
+  focusSearch: () => { searchInput.focus(); searchInput.select(); },
+  syncNow: () => post("/api/sync", { force: true }).then(() => toast("Refreshing every show from TMDB…")).catch(fail),
+};
+document.addEventListener("keydown", (e) => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); window.tvt.focusSearch(); }
+  else if (!typing && e.key === "/") { e.preventDefault(); window.tvt.focusSearch(); }
+  else if (!window.native && (e.metaKey || e.ctrlKey) && /^[1-5]$/.test(e.key)) {
+    e.preventDefault();
+    go(["#up-next", "#calendar", "#shows", "#explore", "#stats"][Number(e.key) - 1]);
+  }
+});
+
+async function notifyAiringToday() {
+  if (!window.native) return;
+  const key = "notified-" + todayStr();
+  if (localStorage.getItem(key)) return;
+  try {
+    const st = cached("/api/settings") || (await fetchFresh("/api/settings")).data;
+    if (!st.notify) return;
+    const cal = (await fetchFresh("/api/calendar?days=1")).data.filter((e) => e.air_date === todayStr());
+    if (!cal.length) return;
+    localStorage.setItem(key, "1");
+    const names = [...new Set(cal.map((e) => e.show_name))];
+    window.native.notify(`Airing today: ${plural(cal.length, "episode")}`, names.slice(0, 4).join(", ") + (names.length > 4 ? ` +${names.length - 4} more` : ""), "#calendar");
+  } catch {}
+}
+
+window.addEventListener("hashchange", route);
+// first launch: no TMDB key yet → onboarding
+fetchFresh("/api/settings")
+  .then(({ data }) => { if (!data.has_key && parseHash().route !== "welcome") history.replaceState(null, "", "#welcome"); })
+  .catch(() => {})
+  .finally(route);
+connectEvents();
+// warm the other main views while idle, so first visits are instant too
+(window.requestIdleCallback || setTimeout)(() => {
+  ["/api/up-next", "/api/library", "/api/calendar?days=14", `/api/calendar?days=${calDays}`, "/api/settings"].forEach(prefetch);
+  setTimeout(() => { prefetch("/api/explore"); prefetch("/api/stats"); prefetch("/api/history?limit=60"); notifyAiringToday(); }, 1200);
+});
