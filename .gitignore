@@ -8,3 +8,6 @@ data/
 # personal, local-only files
 SPEC.md
 seed.js
+
+# Claude Code personal settings
+.claude/settings.local.json
