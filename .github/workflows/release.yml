@@ -1,9 +1,11 @@
 name: Release
 
-# Builds the app for macOS, Windows and Linux.
-#   - Push a tag like v2.1.0: builds all three and creates a draft GitHub release with the installers.
+# Builds the app for Windows and Linux.
+#   - Push a tag like v2.1.0: builds both and creates a draft GitHub release with the installers.
+#     Then run scripts/release-mac.sh v2.1.0 on a Mac to add the macOS installers, and publish the draft.
+#     (GitHub's hosted Mac runners are too often unavailable to build there.)
 #   - Run it by hand (Actions → Release → Run workflow), or open a PR that touches packaging:
-#     builds all three and keeps them as artifacts, so packaging changes are tested before a release.
+#     builds both and keeps them as artifacts, so packaging changes are tested before a release.
 # The builds are unsigned: see "Installing" in the README for what that means on each OS.
 on:
   push:
@@ -25,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

@@ -261,8 +261,9 @@ npm run icon       # re-render build/icon.png from build/icon.svg
 npm run dist       # installers for this OS into dist/ (dist:mac, dist:win, dist:linux to pick)
 ```
 
-Pushing a `v*` tag runs the Release workflow: it builds macOS, Windows and Linux installers and creates a draft
-GitHub release with them.
+Pushing a `v*` tag runs the Release workflow: it builds the Windows and Linux installers and creates a draft
+GitHub release with them. Then, on a Mac, `scripts/release-mac.sh v2.2.0` builds the macOS installers and adds them
+to the draft (GitHub's Mac runners are too often unavailable to build there), and you publish it.
 
 For `npm run serve` you can put `TMDB_API_KEY=...` in a `.env` file instead of pasting it in Settings
 (see `.env.example`).
