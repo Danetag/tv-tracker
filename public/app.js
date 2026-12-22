@@ -225,6 +225,24 @@ function toast(msg, { action, kind, timeout = 5000 } = {}) {
   setTimeout(close, timeout);
 }
 const fail = (e) => toast(e.message || String(e), { kind: "error" });
+// a toast that stays up and updates, for long jobs (imports)
+function progressToast(msg) {
+  const el = document.createElement("div");
+  el.className = "toast progress";
+  el.setAttribute("role", "status");
+  el.innerHTML = `<span class="spin"></span><span class="msg"></span><i class="bar"><b></b></i>`;
+  $("#toasts").append(el);
+  const api = {
+    set(text, frac) {
+      el.querySelector(".msg").textContent = text;
+      el.querySelector(".bar b").style.width = frac == null ? "0" : `${Math.round(frac * 100)}%`;
+      el.classList.toggle("has-bar", frac != null);
+    },
+    close() { el.classList.add("out"); setTimeout(() => el.remove(), 200); },
+  };
+  api.set(msg);
+  return api;
+}
 
 const dialog = $("#dialog");
 function ask({ title, body, actions }) {
@@ -470,8 +488,90 @@ const SORTS = {
 let showSort = localStorage.getItem("showSort") || "recent";
 
 function renderShows(arg, t) {
-  swr(["/api/library"], t, (lib) => paintShows(lib, arg));
+  swr(["/api/library"], t, (lib) => (arg === "tidy" ? paintTidy(lib) : paintShows(lib, arg)));
 }
+
+// ---- tidy up: shows you only tried (streaming histories list everything you started)
+const TRIED_DAYS = 60;
+const onlyTried = (s) => s.list_status === "following" && s.watched > 0 && s.watched <= 2 && s.aired > s.watched &&
+  s.last_watched_at && Date.now() - new Date(s.last_watched_at.replace(" ", "T") + "Z").getTime() > TRIED_DAYS * 864e5;
+const kidsShow = (s) => s.list_status === "following" && s.genres.some((g) => g === "Kids" || g === "Family");
+const tidyPicked = new Set();
+let tidyFresh = true;
+function tidyCard(s) {
+  const on = tidyPicked.has(s.id);
+  return `<button class="ob-pick ${on ? "on" : ""}" data-action="tidy-pick" data-id="${s.id}" aria-pressed="${on}">
+    ${img(s.poster, s.name, { name: s.name })}<span class="ob-check">${ICON.check}</span>
+    <span class="name">${esc(s.name)}</span><span class="sub">${plural(s.watched, "episode")} of ${s.aired}</span></button>`;
+}
+function paintTidy(lib) {
+  const tried = lib.filter(onlyTried).sort((a, b) => (a.last_watched_at < b.last_watched_at ? -1 : 1));
+  const kids = lib.filter((s) => kidsShow(s) && !onlyTried(s)).sort((a, b) => a.name.localeCompare(b.name));
+  if (tidyFresh) { tried.forEach((s) => tidyPicked.add(s.id)); tidyFresh = false; } // "only tried" starts selected
+  const live = new Set(lib.map((s) => s.id));
+  for (const id of tidyPicked) if (!live.has(id)) tidyPicked.delete(id);
+  view.innerHTML = `
+    <header class="page-head"><div class="grow"><div class="eyebrow"><a href="#shows">My shows</a></div><h1>Tidy up</h1>
+      <p class="lead">Viewing histories list everything you started, even for five minutes, and everyone who watched on your profile.
+        Pick what isn't really yours to follow.</p></div></header>
+    ${tried.length ? `<h2 class="section">Only tried <small>1 or 2 episodes, more than two months ago</small>
+        <button class="link" data-action="tidy-all" data-group="tried">Select all</button><button class="link" data-action="tidy-none" data-group="tried">None</button></h2>
+      <div class="ob-grid tidy-grid" data-group="tried">${tried.map(tidyCard).join("")}</div>` : ""}
+    ${kids.length ? `<h2 class="section">Kids and family <small>in case someone else watched on your profile</small>
+        <button class="link" data-action="tidy-all" data-group="kids">Select all</button><button class="link" data-action="tidy-none" data-group="kids">None</button></h2>
+      <div class="ob-grid tidy-grid" data-group="kids">${kids.map(tidyCard).join("")}</div>` : ""}
+    ${tried.length || kids.length ? `<div class="ob-bottom">
+        <p class="faint" style="max-width:520px;margin:0"><b>Drop</b> moves them to Dropped: off Up next and your lists, history kept.
+          <b>Remove</b> deletes them and their history.</p>
+        <div class="ob-go"><span id="tidy-count" class="mono faint"></span>
+          <button class="btn" data-action="tidy-apply" data-do="remove">Remove</button>
+          <button class="btn primary" data-action="tidy-apply" data-do="dropped">Drop</button></div>
+      </div>` : `<div class="empty"><p>Nothing to tidy. Every show you follow is one you've really watched.</p><a class="btn" href="#shows">Back to My shows</a></div>`}`;
+  tidyCount();
+}
+function tidyCount() {
+  const n = tidyPicked.size, el = $("#tidy-count");
+  if (el) el.textContent = n ? `${plural(n, "show")} selected` : "Nothing selected";
+  $$("[data-action=tidy-apply]").forEach((b) => (b.disabled = !n));
+}
+actions["tidy-pick"] = (b) => {
+  const id = Number(b.dataset.id), on = !tidyPicked.has(id);
+  on ? tidyPicked.add(id) : tidyPicked.delete(id);
+  b.classList.toggle("on", on);
+  b.setAttribute("aria-pressed", on);
+  tidyCount();
+};
+const tidyGroup = (b, on) => {
+  $$(`.tidy-grid[data-group=${b.dataset.group}] .ob-pick`).forEach((el) => {
+    const id = Number(el.dataset.id);
+    on ? tidyPicked.add(id) : tidyPicked.delete(id);
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-pressed", on);
+  });
+  tidyCount();
+};
+actions["tidy-all"] = (b) => tidyGroup(b, true);
+actions["tidy-none"] = (b) => tidyGroup(b, false);
+actions["tidy-apply"] = async (b) => {
+  const ids = [...tidyPicked], what = b.dataset.do;
+  if (!ids.length) return;
+  if (what === "remove") {
+    const ok = await ask({ title: `Remove ${plural(ids.length, "show")}?`, body: "Their watch history is deleted too, and they won't be recommended again (restore them from Settings → Hidden recommendations).",
+      actions: [{ label: "Cancel", value: false }, { label: "Remove", value: true, kind: "primary" }] });
+    if (!ok) return;
+  }
+  $$("[data-action=tidy-apply]").forEach((x) => (x.disabled = true));
+  try {
+    const r = await post("/api/shows/bulk", { ids, action: what });
+    tidyPicked.clear();
+    tidyFresh = true;
+    cache.clear();
+    toast(what === "remove" ? `Removed ${plural(r.changed, "show")}` : `Moved ${plural(r.changed, "show")} to Dropped`, {
+      action: what === "dropped" ? { label: "Undo", fn: () => post("/api/shows/bulk", { ids, action: "following" }).then(() => { cache.clear(); route(); }).catch(fail) } : undefined,
+    });
+    route();
+  } catch (e) { fail(e); tidyCount(); }
+};
 function paintShows(lib, arg) {
   const counts = Object.fromEntries(FILTERS.map((f) => [f.key, lib.filter(f.test).length]));
   const filter = FILTERS.find((f) => f.key === arg) || FILTERS.find((f) => counts[f.key]) || FILTERS[0];
@@ -492,6 +592,7 @@ function paintShows(lib, arg) {
   view.innerHTML = `
     <header class="page-head"><div class="grow"><div class="eyebrow">${plural(lib.length, "show")} in your library</div><h1>My shows</h1></div>${sort}</header>
     <div class="toolbar"><div class="chips">${chips}</div></div>
+    ${(() => { const n = lib.filter(onlyTried).length; return n >= 3 ? `<div class="tidy-note">${ICON.check}<span><b>${plural(n, "show")}</b> you only tried an episode or two of, a while ago.</span><a class="btn sm" href="#shows/tidy">Tidy up</a></div>` : ""; })()}
     ${shows.length ? `<div class="grid">${shows.map(libraryCard).join("")}</div>` : `<div class="empty"><p>${esc(empty)}</p><a class="btn" href="#explore">Explore</a></div>`}`;
 }
 function libraryCard(s) {
@@ -1309,20 +1410,28 @@ async function importFile(file) {
   let body;
   try { body = /^\s*[[{]/.test(text) ? (() => { const j = JSON.parse(text); return { shows: Array.isArray(j) ? j : j.shows }; })() : { csv: text }; }
   catch { throw new Error("That file isn't valid JSON."); }
-  toast(`Importing ${file.name}…`, { timeout: 120000 });
+  const run = async (payload, label) => {
+    const pt = progressToast(`Reading ${label}…`);
+    // the server reports progress over the live-updates stream
+    const onProgress = (e) => { const p = JSON.parse(e.data); if (p.total) pt.set(`Importing ${label}: ${p.done} of ${plural(p.total, "show")}`, p.done / p.total); };
+    const src = liveEvents;
+    src?.addEventListener("import", onProgress);
+    try { return await post("/api/import", payload); }
+    finally { src?.removeEventListener("import", onProgress); pt.close(); }
+  };
   try {
-    return await post("/api/import", body);
+    return await run(body, file.name);
   } catch (e) {
     if (e.code !== "NETFLIX_PROFILE") throw e;
     // the full Netflix data download covers every profile on the account
     const profile = await ask({ title: "Whose viewing history?", body: "This Netflix file has several profiles. Import one of them.",
       actions: [...e.data.profiles.map((p) => ({ label: p, value: p })), { label: "Cancel", value: null, kind: "ghost" }] });
     if (!profile) return null;
-    toast(`Importing ${profile}'s history…`, { timeout: 120000 });
-    return post("/api/import", { ...body, profile });
+    return run({ ...body, profile }, `${profile}'s history`);
   }
 }
 const importSummary = (r) => `Imported ${plural(r.added, "new show")} and ${plural(r.episodes_marked, "watched episode")}` +
+  `${r.only_tried ? ` · ${r.only_tried} you only tried went to Dropped` : ""}` +
   `${r.failed ? ` · ${r.failed} not found` : ""}${r.skipped ? ` · ${plural(r.skipped, "movie")} skipped` : ""}`;
 changeHandlers["import-file"] = async (el) => {
   const file = el.files[0];
@@ -1402,8 +1511,9 @@ function softRefresh() {
     else prefetchSoon();
   }, 400);
 }
+let liveEvents = null; // the current live-updates stream (imports listen to it for progress)
 function connectEvents() {
-  const es = new EventSource("/api/events");
+  const es = (liveEvents = new EventSource("/api/events"));
   es.addEventListener("sync", (e) => {
     const s = JSON.parse(e.data);
     const finished = lastSync?.running && !s.running;

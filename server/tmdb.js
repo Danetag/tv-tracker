@@ -21,7 +21,7 @@ const hasKey = () => {
 };
 
 // ---- concurrency limiter ------------------------------------------------------
-const MAX_IN_FLIGHT = 8;
+const MAX_IN_FLIGHT = 16; // TMDB allows ~40 req/s; this keeps imports fast without bursting past it
 let inFlight = 0;
 const waiting = [];
 async function limited(fn) {

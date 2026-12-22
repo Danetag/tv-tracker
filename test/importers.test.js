@@ -7,7 +7,7 @@ const path = require("path");
 
 process.env.TVT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tvt-imp-"));
 const netflix = require("../server/netflix");
-const { csvRows, matchByTitle } = require("../server/importer");
+const { csvRows, matchByTitle, onlyTried } = require("../server/importer");
 const plex = require("../server/plex");
 
 test("netflix titles: seasons, parts, limited series, the show's own numbering, movies", () => {
@@ -69,4 +69,14 @@ test("plex history → one row per show, ids from Plex metadata, movies ignored"
   assert.equal(rows[0].tmdb_id, 95396);
   assert.deepEqual(rows[0].episodes.map((e) => [e.season, e.episode, e.watched_at]),
     [[1, 2, "2022-02-21T21:00:00.000Z"], [1, 1, "2022-02-20T21:00:00.000Z"]]);
+});
+
+test("only tried: 1–2 episodes, long ago, of a show with more aired", () => {
+  const now = Date.parse("2026-12-21T00:00:00Z"), old = new Date("2026-06-01T00:00:00Z"), recent = new Date("2026-12-10T00:00:00Z");
+  const marks = (...ats) => new Map(ats.map((at, i) => [i, { at }]));
+  assert.equal(onlyTried(marks(old), 10, now), true);
+  assert.equal(onlyTried(marks(old, old), 10, now), true);
+  assert.equal(onlyTried(marks(old, old, old), 10, now), false); // watched 3: kept
+  assert.equal(onlyTried(marks(recent), 10, now), false); // might still be watching
+  assert.equal(onlyTried(marks(old, old), 2, now), false); // finished a 2-episode show
 });
