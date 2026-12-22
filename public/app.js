@@ -742,10 +742,20 @@ function renderExplore(_, t) {
 }
 // Cached Explore data can predate what you did since (follow, pass, remove), so every
 // list is filtered against the library and this session's passes before painting.
-const passedIds = new Set();
+// By title too: TMDB lists remakes and national versions separately, and the server hides them all.
+const passedIds = new Map(); // id → title
+const sameTitle = (name) => String(name || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const isPassed = (id, name, titles = new Set(passedIds.values())) => passedIds.has(id) || (!!sameTitle(name) && titles.has(sameTitle(name)));
 function fresh(list) {
-  const lib = new Set((cached("/api/library") || []).map((x) => x.id));
-  return (list || []).filter((s) => !lib.has(s.id) && !passedIds.has(s.id));
+  const lib = new Set((cached("/api/library") || []).map((x) => x.id)), titles = new Set(passedIds.values());
+  return (list || []).filter((s) => !lib.has(s.id) && !isPassed(s.id, s.name, titles));
+}
+// A show can be on the page twice (recommended and trending): one answer clears every copy
+function clearCopies(card) {
+  const id = Number(card.dataset.show);
+  $$("#recs .poster, .shelf .poster").forEach((c) => {
+    if (c !== card && !c.classList.contains("leaving") && (c.dataset.show === String(id) || isPassed(Number(c.dataset.show), c.querySelector(".name")?.textContent))) replaceRecCard(c);
+  });
 }
 function shelf(title, list) {
   list = fresh(list);
@@ -795,6 +805,7 @@ actions.discover = async (btn) => {
     patchCache("/api/library", (lib) => r.library && lib.push(r.library));
     const name = card.querySelector(".name").textContent;
     replaceRecCard(card);
+    clearCopies(card);
     toast(btn.dataset.status === "following" ? `Following ${name}` : `Saved ${name} for later`, {
       action: { label: "Undo", fn: () => api(`/api/shows/${id}?hide=0`, { method: "DELETE" }).then(() => { cache.delete("/api/recommendations"); route(); }).catch(fail) },
     });
@@ -809,7 +820,7 @@ actions.seen = async (btn) => {
     const r = await post(`/api/shows/${id}/seen`);
     patchCache("/api/library", (lib) => r.library && lib.push(r.library));
     const name = card?.querySelector(".name, span")?.textContent || "show";
-    if (card?.classList.contains("poster")) replaceRecCard(card);
+    if (card?.classList.contains("poster")) { replaceRecCard(card); clearCopies(card); }
     else card?.remove();
     toast(`Seen ${name}: counts toward your taste`, {
       action: { label: "Undo", fn: () => api(`/api/shows/${id}?hide=0`, { method: "DELETE" }).then(() => { cache.delete("/api/recommendations"); route(); }).catch(fail) },
@@ -821,12 +832,13 @@ actions.dismiss = async (btn) => {
   const id = Number(btn.dataset.id);
   const card = btn.closest(".poster");
   btn.disabled = true;
+  passedIds.set(id, sameTitle(btn.dataset.name)); // before the request, so a refresh meanwhile can't bring it back
   try {
     await post(`/api/shows/${id}/dismiss`, { name: btn.dataset.name, poster: btn.dataset.poster });
-    passedIds.add(id);
     replaceRecCard(card);
+    clearCopies(card);
     toast(`Hid ${btn.dataset.name}`, { action: { label: "Undo", fn: () => post(`/api/shows/${id}/undismiss`).then(() => { passedIds.delete(id); cache.delete("/api/recommendations"); route(); }).catch(fail) } });
-  } catch (e) { btn.disabled = false; fail(e); }
+  } catch (e) { passedIds.delete(id); btn.disabled = false; fail(e); }
 };
 function replaceRecCard(card) {
   card.classList.add("leaving");

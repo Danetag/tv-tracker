@@ -145,5 +145,9 @@ module.exports = {
   // well-rated, reasonably known shows in one genre (recommendation candidates)
   discoverGenre: (genreId, page = 1, sort = "vote_average.desc") =>
     tmdb("/discover/tv", { with_genres: genreId, sort_by: sort, "vote_count.gte": 300, "first_air_date.gte": "2000-01-01", page }, TTL.recommend),
+  // the same, for one network or theme (keyword): finds things the "viewers also liked" graph misses
+  discoverBy: (field, id, page = 1) =>
+    tmdb("/discover/tv", { [field]: id, sort_by: "vote_average.desc", "vote_count.gte": 150, page }, TTL.recommend),
+  factsFresh: (id) => tmdbFetch(`/tv/${id}`, { append_to_response: "keywords" }),
   clearMemory: () => mem.clear(),
 };

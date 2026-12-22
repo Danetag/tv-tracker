@@ -71,6 +71,13 @@ raw.exec(`
     still_path TEXT,
     PRIMARY KEY (show_id, season_number, episode_number)
   );
+  -- what a show is about and who makes it (TMDB keyword, network and creator ids), for the
+  -- taste model; covers passed-on and candidate shows too, not just the library
+  CREATE TABLE IF NOT EXISTS show_facts (
+    show_id INTEGER PRIMARY KEY,
+    facts TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL
+  );
   CREATE INDEX IF NOT EXISTS episodes_air_date ON episodes(air_date);
   CREATE INDEX IF NOT EXISTS watched_at_idx ON watched_episodes(watched_at);
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
