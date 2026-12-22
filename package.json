@@ -2,7 +2,7 @@
   "name": "tv-tracker",
   "productName": "TV Tracker",
   "desktopName": "tv-tracker.desktop",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "A fast, private TV show tracker for macOS, Windows and Linux. Follow shows, check off episodes, see what's airing, get recommendations that learn your taste. Data from TMDB, everything stays on your machine.",
   "author": "Arnaud Tanielian",
   "license": "MIT",
