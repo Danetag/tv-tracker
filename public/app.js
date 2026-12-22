@@ -1359,7 +1359,7 @@ function plexSetting(p) {
       <button class="btn ghost" data-action="plex-cancel">Cancel</button></div>`;
   if (plexFlow?.state === "choose") return head("") + `
     <p style="margin-top:12px">Which server should TV Tracker read your plays from?</p>
-    <div class="row" style="flex-wrap:wrap">${plexFlow.servers.map((x) => `<button class="btn" data-action="plex-choose" data-id="${esc(x.id)}">${esc(x.name)}${x.owned ? "" : " (shared)"}</button>`).join("") || `<span class="faint">No Plex servers answered from this Mac.</span>`}
+    <div class="row" style="flex-wrap:wrap">${plexFlow.servers.map((x) => `<button class="btn" data-action="plex-choose" data-id="${esc(x.id)}">${esc(x.name)}${x.owned ? "" : " (shared)"}</button>`).join("") || `<span class="faint">No Plex servers answered from this computer.</span>`}
       <button class="btn ghost" data-action="plex-cancel">Cancel</button></div>`;
   return head("") + `
     <div class="row" style="margin-top:12px"><button class="btn primary" data-action="plex-signin">Sign in with Plex</button></div>
@@ -1622,9 +1622,37 @@ function obRail(step) {
   return `<ol class="ob-rail" aria-label="Setup steps">${OB_STEPS.map(([k, label], j) =>
     `<li class="${j < i || step === "done" ? "done" : j === i ? "on" : ""}" ${j === i ? 'aria-current="step"' : ""}><b>${j + 1}</b>${label}</li>`).join("")}</ol>`;
 }
-const testCard = `<div class="ob-tv" aria-hidden="true"><div class="ob-ant"></div><div class="ob-screen">
-  <div class="ob-bars">${"<i></i>".repeat(7)}</div><div class="ob-strip">${"<i></i>".repeat(7)}</div>
-  <div class="ob-tick">${ICON.check}</div></div><div class="ob-feet"><i></i><i></i></div></div>`;
+const testCard = `<div class="ob-tv" aria-hidden="true">
+  <svg viewBox="0 0 400 420" role="presentation">
+    <defs>
+      <radialGradient id="tv-halo" cx="50%" cy="52%" r="50%"><stop offset="0" stop-color="#ffb547" stop-opacity=".42"/><stop offset=".55" stop-color="#ffb547" stop-opacity=".1"/><stop offset="1" stop-color="#ffb547" stop-opacity="0"/></radialGradient>
+      <radialGradient id="tv-glow" cx="50%" cy="46%" r="72%"><stop offset="0" stop-color="#fff4dc"/><stop offset=".38" stop-color="#ffd896"/><stop offset=".74" stop-color="#ffb547"/><stop offset="1" stop-color="#e98a2f"/></radialGradient>
+      <pattern id="tv-scan" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1.4" fill="#7a3d0a" opacity=".07"/></pattern>
+      <clipPath id="tv-glass"><rect x="90" y="128" width="220" height="190" rx="32"/></clipPath>
+    </defs>
+    <ellipse class="ob-tv-halo" cx="200" cy="225" rx="210" ry="190" fill="url(#tv-halo)"/>
+    <ellipse cx="200" cy="408" rx="120" ry="7" fill="#05060c" opacity=".55"/>
+    <g fill="none" stroke="#ece7dc" stroke-linecap="round">
+      <path d="M200 90 156 22M200 90 244 22" stroke-width="5"/>
+      <path d="M126 360 110 402M274 360 290 402" stroke-width="13"/>
+    </g>
+    <circle cx="156" cy="22" r="7" fill="#ece7dc"/><circle cx="244" cy="22" r="7" fill="#ece7dc"/>
+    <rect x="178" y="84" width="44" height="14" rx="7" fill="#d8d0bf"/>
+    <rect x="56" y="100" width="288" height="270" rx="60" fill="#c9c0ad"/>
+    <rect x="56" y="92" width="288" height="270" rx="60" fill="#ece7dc"/>
+    <rect x="72" y="100" width="256" height="34" rx="17" fill="#fff" opacity=".18"/>
+    <rect x="80" y="118" width="240" height="210" rx="40" fill="#3b2716"/>
+    <g clip-path="url(#tv-glass)">
+      <rect x="90" y="128" width="220" height="190" fill="url(#tv-glow)"/>
+      <rect x="90" y="128" width="220" height="190" fill="url(#tv-scan)"/>
+      <path d="M90 128h140c-58 20-104 66-140 130z" fill="#fff" opacity=".16"/>
+      <rect class="ob-tv-off" x="90" y="128" width="220" height="190" fill="#1a120b"/>
+    </g>
+    <g class="ob-tick">
+      <circle cx="200" cy="223" r="38" fill="#0e1120"/>
+      <path d="M184 224l11 11 22-24" fill="none" stroke="#ffb547" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </svg></div>`;
 
 function renderWelcome(step) {
   view.classList.remove("fade-in"); void view.offsetWidth; view.classList.add("fade-in");
@@ -1637,7 +1665,7 @@ function renderWelcome(step) {
       <div class="ob-copy">
         <div class="eyebrow">TV Tracker</div>
         <h1>Every show you watch, <em>in one place.</em></h1>
-        <p class="ob-lead">Check off episodes, see what's on tonight, and get recommendations that learn your taste. No account and no cloud: your library lives on this Mac.</p>
+        <p class="ob-lead">Check off episodes, see what's on tonight, and get recommendations that learn your taste. No account and no cloud: your library lives on this computer.</p>
         <div class="ob-actions">
           <a class="btn primary lg" href="#welcome/tmdb">Get started</a>
           <label class="btn ghost lg">Restore a backup…<input type="file" accept=".json,application/json" data-change="restore" hidden></label>

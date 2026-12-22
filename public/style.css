@@ -604,42 +604,17 @@ body.onboarding #view { max-width: 1180px; padding-top: 56px; }
 
 .ob-hero { flex: 1; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 64px; align-items: center; }
 
-/* the signature: a test-card TV, the app icon come to life */
-.ob-tv { position: relative; width: min(100%, 420px); justify-self: center; animation: tvIn 0.9s var(--ease) both; }
-.ob-ant { position: absolute; left: 50%; top: -58px; width: 120px; height: 62px; transform: translateX(-50%); }
-.ob-ant::before, .ob-ant::after { content: ""; position: absolute; bottom: 0; width: 3px; height: 70px; background: var(--paper); border-radius: 3px; transform-origin: bottom; }
-.ob-ant::before { left: 50%; transform: rotate(-32deg); }
-.ob-ant::after { left: 50%; transform: rotate(30deg); }
-.ob-screen {
-  position: relative; aspect-ratio: 4 / 3; border-radius: 34px; padding: 22px; background: var(--paper);
-  box-shadow: 0 40px 90px rgba(0, 0, 0, 0.5), 0 0 120px rgba(255, 181, 71, 0.12);
-  display: grid; grid-template-rows: 1fr 0.22fr; gap: 0;
-}
-.ob-bars, .ob-strip { display: grid; grid-template-columns: repeat(7, 1fr); overflow: hidden; }
-.ob-bars { border-radius: 16px 16px 0 0; }
-.ob-strip { border-radius: 0 0 16px 16px; }
-.ob-bars i:nth-child(1) { background: #ece7dc; } .ob-bars i:nth-child(2) { background: #ffb547; }
-.ob-bars i:nth-child(3) { background: #7fd1c7; } .ob-bars i:nth-child(4) { background: #8fc76b; }
-.ob-bars i:nth-child(5) { background: #c48ad8; } .ob-bars i:nth-child(6) { background: #ff7a6b; }
-.ob-bars i:nth-child(7) { background: #5d7bd8; }
-.ob-strip i:nth-child(odd) { background: #0e1120; } .ob-strip i:nth-child(even) { background: #262c45; }
-.ob-screen::after { /* scanlines + glass */
-  content: ""; position: absolute; inset: 22px; border-radius: 16px; pointer-events: none;
-  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.08) 0 2px, transparent 2px 4px),
-              linear-gradient(160deg, rgba(255, 255, 255, 0.22), transparent 40%);
-  animation: scan 6s linear infinite;
-}
-.ob-tick {
-  position: absolute; left: 50%; top: 42%; width: 92px; height: 92px; transform: translate(-50%, -50%);
-  display: grid; place-items: center; border-radius: 50%; background: var(--night); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
-  animation: tickIn 0.6s 0.5s var(--ease) both;
-}
-.ob-tick svg { width: 48px; height: 48px; fill: none; stroke: var(--tally); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.ob-feet { display: flex; justify-content: space-between; padding: 0 70px; }
-.ob-feet i { width: 18px; height: 22px; background: var(--paper); border-radius: 0 0 6px 6px; opacity: 0.9; }
+/* the signature: the app icon's TV, drawn like the promo film's set: screen glowing warm in a dark room */
+.ob-tv { position: relative; width: min(100%, 440px); justify-self: center; animation: tvIn 0.9s var(--ease) both; }
+.ob-tv svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ob-tv-off { animation: tvOn 1.1s 0.35s ease-out both; }
+.ob-tv-halo { transform-origin: 200px 225px; animation: haloIn 1.4s 0.45s ease-out both, haloBreathe 7s 2s ease-in-out infinite; }
+.ob-tick { transform-origin: 200px 223px; animation: tickIn 0.6s 1.1s var(--ease) both; }
 @keyframes tvIn { from { opacity: 0; transform: translateY(18px) scale(0.97); } }
-@keyframes tickIn { from { opacity: 0; transform: translate(-50%, -50%) scale(0.4); } }
-@keyframes scan { to { background-position: 0 40px, 0 0; } }
+@keyframes tvOn { 0% { opacity: 1; } 18% { opacity: 0.35; } 26% { opacity: 0.8; } 100% { opacity: 0; } }
+@keyframes haloIn { from { opacity: 0; transform: scale(0.85); } }
+@keyframes haloBreathe { 50% { opacity: 0.8; } }
+@keyframes tickIn { from { opacity: 0; transform: scale(0.4); } }
 
 /* step 2: connect TMDB */
 .ob-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr); gap: 56px; align-items: start; }
@@ -744,14 +719,15 @@ body.onboarding #view { max-width: 1180px; padding-top: 56px; }
 
 @media (max-width: 900px) {
   .ob-hero, .ob-split { grid-template-columns: 1fr; gap: 40px; }
-  .ob-tv { width: 300px; margin-top: 60px; }
+  .ob-tv { width: 300px; margin-top: 20px; }
   .ob-mock { position: static; }
   .ob h1 { font-size: 40px; }
   .ob-shows-head { flex-direction: column; align-items: stretch; }
   .ob-search { width: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ob-tv, .ob-tick, .ob-done-mark, .ob-screen::after { animation: none; }
+  .ob-tv, .ob-tick, .ob-done-mark, .ob-tv-halo { animation: none; }
+  .ob-tv-off { animation: none; opacity: 0; }
 }
 
 /* ---- connection status pill (Plex) */
