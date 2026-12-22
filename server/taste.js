@@ -79,53 +79,67 @@ async function backfillDismissed() {
 
 // ---- model --------------------------------------------------------------------
 
+// How much one show says about you, by episodes watched. A pilot is weak evidence either way;
+// dropping something after giving it a real try is the strongest "no", but leaving a show
+// you watched for years isn't a verdict on everything like it.
+const likeWeight = (n) => Math.min(1, 0.3 + 0.7 * (n / 6));
+const dropWeight = (n) => (n === 0 ? 1 : n <= 2 ? 0.5 : n <= 20 ? 2 : 0.5);
+
 function buildModel() {
   const pos = new Map(), neg = new Map();
   let nPos = 0, nNeg = 0;
   const add = (m, f, w) => { for (const t of tokens(f)) m.set(t, (m.get(t) || 0) + w); };
 
-  // positives: following/archived shows you actually watched, weighted by engagement
+  // positives: shows you follow, or archived after watching
   const rows = db.prepare(`
     SELECT s.*, (SELECT COUNT(*) FROM watched_episodes w WHERE w.show_id = s.id AND w.season_number > 0) AS n
     FROM shows s WHERE s.list_status IN ('following', 'archived')`).all();
   for (const s of rows) {
     if (!s.n && s.list_status !== "following") continue;
-    const w = s.list_status === "following" ? 1 : 0.7;
+    const w = (s.list_status === "following" ? 1 : 0.7) * likeWeight(s.n);
     add(pos, featuresOf(s), w);
     nPos += w;
   }
-  // negatives: passed-on recommendations + dropped shows (dropped count double — you tried it)
+  // negatives: passed-on recommendations + dropped shows
   for (const r of db.prepare(`SELECT features FROM dismissed_shows WHERE features IS NOT NULL AND features != '{}'`).all()) {
     add(neg, JSON.parse(r.features), 1);
     nNeg += 1;
   }
-  for (const s of db.prepare(`SELECT * FROM shows WHERE list_status = 'dropped'`).all()) {
-    add(neg, featuresOf(s), 2);
-    nNeg += 2;
+  for (const s of db.prepare(`
+    SELECT s.*, (SELECT COUNT(*) FROM watched_episodes w WHERE w.show_id = s.id AND w.season_number > 0) AS n
+    FROM shows s WHERE s.list_status = 'dropped'`).all()) {
+    const w = dropWeight(s.n);
+    add(neg, featuresOf(s), w);
+    nNeg += w;
   }
-  return { pos, neg, nPos: Math.max(1, nPos), nNeg: Math.max(1, nNeg) };
+  return { pos, neg, nPos, nNeg };
 }
 
-// log-odds that you'd keep (vs pass on) a show with these features; ~0 = no opinion
-function tasteScore(model, f, a = 4) {
-  // additive smoothing: a feature seen on one or two shows can't dominate
-  let s = 0;
-  for (const t of tokens(f)) {
-    const p = ((model.pos.get(t) || 0) + a) / (model.nPos + 2 * a);
-    const q = ((model.neg.get(t) || 0) + a) / (model.nNeg + 2 * a);
-    s += Math.log(p / q);
-  }
-  return s;
+// How one feature leans, compared with what you'd expect if it made no difference: the
+// feature's total, split between kept and rejected shows in proportion to how many of each
+// there are. So with nothing rejected yet every feature is exactly 0 (a big imported library
+// says what you watch, not what you dislike), and so is a feature we've never seen.
+// `a` is additive smoothing: a feature seen on one or two shows can't dominate.
+function lean(model, t, a = 4) {
+  const pos = model.pos.get(t) || 0, neg = model.neg.get(t) || 0;
+  const n = model.nPos + model.nNeg;
+  if (!n) return 0;
+  const expPos = ((pos + neg) * model.nPos) / n, expNeg = ((pos + neg) * model.nNeg) / n;
+  return Math.log((pos + a) / (expPos + a)) - Math.log((neg + a) / (expNeg + a));
 }
+
+// > 0: like what you keep; < 0: like what you pass on; 0 = no opinion
+const tasteScore = (model, f) => tokens(f).reduce((s, t) => s + lean(model, t), 0);
+
+// Everything we offer is well rated and mostly recent, so many passes make those traits look
+// disliked and sink every candidate together. Cut-offs measure against the typical candidate
+// when it's below 0.
+const typicalScore = (scores) => Math.min(0, [...scores].sort((a, b) => a - b)[scores.length >> 1] ?? 0);
 
 // Explain the strongest reasons a feature set scores well/badly — for debugging
 function explain(model, f) {
   return tokens(f)
-    .map((t) => {
-      const p = ((model.pos.get(t) || 0) + 4) / (model.nPos + 8);
-      const q = ((model.neg.get(t) || 0) + 4) / (model.nNeg + 8);
-      return [t, +Math.log(p / q).toFixed(2)];
-    })
+    .map((t) => [t, +lean(model, t).toFixed(2)])
     .sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]));
 }
 
@@ -137,4 +151,4 @@ function importDays() {
   );
 }
 
-module.exports = { featuresOf, tokens, buildModel, tasteScore, explain, backfillDismissed, importDays, GENRE_IDS };
+module.exports = { featuresOf, tokens, buildModel, tasteScore, typicalScore, explain, backfillDismissed, importDays, GENRE_IDS };
