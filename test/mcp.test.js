@@ -21,7 +21,8 @@ test("MCP handshake, tool list and a tool call", async () => {
   child.stdin.end();
   let out = "";
   for await (const chunk of child.stdout) out += chunk;
-  fs.rmSync(dir, { recursive: true, force: true });
+  // Windows keeps the open SQLite file locked until the process exits: leave it to the OS temp cleanup
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
 
   const msgs = Object.fromEntries(out.trim().split("\n").map((l) => JSON.parse(l)).map((m) => [m.id, m]));
   assert.equal(msgs[1].result.serverInfo.name, "tv-tracker");
