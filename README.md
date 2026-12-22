@@ -246,6 +246,12 @@ For `npm run serve` you can put `TMDB_API_KEY=...` in a `.env` file instead of p
 
 Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Feedback
+
+- **Found a bug?** [Report it](https://github.com/Danetag/tv-tracker/issues/new?template=bug_report.yml), or use Help → Report a Bug in the app (it fills in your version and OS).
+- **Missing something?** [Suggest a feature](https://github.com/Danetag/tv-tracker/issues/new?template=feature_request.yml), or start a [discussion](https://github.com/Danetag/tv-tracker/discussions).
+- **Want a phone app that syncs?** [Vote for it here](https://github.com/Danetag/tv-tracker/discussions/7).
+
 ## Credits
 
 <a href="https://www.themoviedb.org"><img src="docs/tmdb.svg" width="180" alt="The Movie Database (TMDB)"></a>

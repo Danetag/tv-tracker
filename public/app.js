@@ -11,6 +11,16 @@ const searchInput = $("#search");
 const isMacElectron = !!window.native && window.native.platform === "darwin";
 if (isMacElectron) document.body.classList.add("mac-electron");
 
+// ---- feedback: GitHub forms, prefilled with the version and OS (nothing else)
+const REPO = "https://github.com/Danetag/tv-tracker";
+const OS_NAMES = { darwin: "macOS", win32: "Windows", linux: "Linux" };
+const osName = () => OS_NAMES[window.native?.platform] || "Browser (npm run serve)";
+const feedbackLinks = (version) => ({
+  bug: `${REPO}/issues/new?template=bug_report.yml&version=${encodeURIComponent(version || "")}&os=${encodeURIComponent(osName())}`,
+  idea: `${REPO}/issues/new?template=feature_request.yml`,
+  waitlist: `${REPO}/discussions/7`,
+});
+
 // ------------------------------------------------------------------ utils
 
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -1311,8 +1321,18 @@ function paintSettings(st, dismissed) {
           <button class="btn sm" data-action="undismiss" data-id="${d.id}">Restore</button></div>`).join("")}</div>` : ""}
       </section>
       <section class="setting">
+        <h3>Feedback</h3>
+        <p>Something broken, or missing? Tell me on GitHub (a free account is needed). Bug reports come with your version
+          and OS filled in, nothing else.</p>
+        <div class="row">
+          <a class="btn" href="${feedbackLinks(st.version).bug}" target="_blank" rel="noopener">Report a bug</a>
+          <a class="btn" href="${feedbackLinks(st.version).idea}" target="_blank" rel="noopener">Suggest a feature</a>
+          <a class="btn ghost" href="${feedbackLinks(st.version).waitlist}" target="_blank" rel="noopener">Want a phone app? Vote here</a>
+        </div>
+      </section>
+      <section class="setting">
         <h3>About</h3>
-        <dl class="kv"><dt>Data file</dt><dd>${esc(st.db_path)}</dd><dt>Data</dt><dd>This product uses the TMDB API but is not endorsed or certified by TMDB.</dd>
+        <dl class="kv"><dt>Version</dt><dd>${esc(st.version)} · ${esc(osName())}</dd><dt>Data file</dt><dd>${esc(st.db_path)}</dd><dt>Data</dt><dd>This product uses the TMDB API but is not endorsed or certified by TMDB.</dd>
           <dt>Source</dt><dd><a href="https://github.com/Danetag/tv-tracker" target="_blank" rel="noopener">github.com/Danetag/tv-tracker</a> · MIT license</dd></dl>
       </section>
     </div>`;
