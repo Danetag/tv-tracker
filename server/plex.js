@@ -18,6 +18,7 @@ const S = {
 };
 
 let importRows = null; // injected: importer.importRows
+let onChange = () => {}; // injected: tells open pages the status changed
 let state = { running: false, error: null };
 let timer = null;
 const version = require("../package.json").version;
@@ -210,6 +211,7 @@ async function syncNow() {
     throw e;
   } finally {
     state.running = false;
+    onChange();
   }
   return status();
 }
@@ -235,6 +237,7 @@ function schedule() {
 
 function start(deps) {
   importRows = deps.importRows;
+  if (deps.onChange) onChange = deps.onChange;
   if (connected()) {
     schedule();
     setTimeout(() => syncNow().catch(() => {}), 10_000).unref?.();

@@ -280,6 +280,15 @@ const ops = [
     },
   },
   {
+    name: "jellyfin",
+    description: "Jellyfin connection: status (default), or sync: check Jellyfin for newly played episodes now and mark them watched (normally automatic every 15 minutes). Connect Jellyfin in the app's Settings.",
+    params: { action: { type: "string", enum: ["status", "sync"] } },
+    run: async ({ action = "status" }) => {
+      const p = action === "sync" ? await post("/api/jellyfin/sync", {}) : await get("/api/jellyfin");
+      return { connected: p.connected, server: p.server, user: p.user, last_sync: p.last_sync ? new Date(p.last_sync).toISOString() : null, last_result: p.last_result, error: p.error };
+    },
+  },
+  {
     name: "settings",
     description: "Read settings, or change them: region (2-letter country for where-to-watch), notify (daily airing notification), tmdb_api_key.",
     params: { region: { type: "string" }, notify: { type: "boolean" }, tmdb_api_key: { type: "string" } },

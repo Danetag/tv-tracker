@@ -36,7 +36,7 @@ and `node:sqlite`), `public/` is the UI (vanilla JS, no build step), `electron/`
   really needs a package, say why in the pull request.
 - **Every screen about your library is a local query.** Don't add TMDB calls to Up next, Calendar, My shows or
   Stats; the background sync keeps the local tables fresh.
-- **Keep it private.** The server listens on 127.0.0.1 only. Don't log or return the TMDB key or Plex token, and
+- **Keep it private.** The server listens on 127.0.0.1 only. Don't log or return the TMDB key, Plex token or Jellyfin token, and
   don't add analytics or calls to new services without discussing it first.
 - **Tests.** Add or update tests in `test/` for server behaviour. They must run without a network or a TMDB key.
 - **Style.** Match the code around you: 2-space indent, double quotes, semicolons, small functions. UI copy is

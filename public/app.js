@@ -1297,6 +1297,7 @@ function paintSettings(st, dismissed) {
           <label class="toggle"><input type="checkbox" data-change="notify" ${st.notify ? "checked" : ""} aria-label="Airing-today notification"><i></i></label></div>
       </section>
       <section class="setting" id="plex-setting">${plexSetting(st.plex)}</section>
+      <section class="setting" id="jellyfin-setting">${jellyfinSetting(st.jellyfin)}</section>
       <section class="setting">
         <h3>Import from another app</h3>
         <p>A list from TV Time, Trakt or a spreadsheet (CSV or JSON), or your Netflix viewing history: on netflix.com, go to
@@ -1424,6 +1425,58 @@ document.addEventListener("submit", async (e) => {
   catch (err) { fail(err); btn.disabled = false; }
 });
 
+// ---- Jellyfin
+function jellyfinSetting(p) {
+  const head = (pill) => `<div class="row" style="align-items:flex-start"><div style="flex:1"><h3>Jellyfin</h3>
+    <p style="margin:0">Episodes you finish in Jellyfin get checked off here automatically, every 15 minutes.</p></div>${pill}</div>`;
+  if (p?.connected) {
+    const r = p.last_result;
+    const line = p.running ? "Syncing…" : p.error ? `Last sync failed: ${p.error}`
+      : p.last_sync ? `Last synced ${fmt.ago(p.last_sync)}${r ? ` · ${plural(r.episodes_marked, "episode")} marked${r.added ? `, ${plural(r.added, "show")} added` : ""}` : ""}`
+      : "First sync starting…";
+    return head(`<span class="pill ${p.error ? "warn" : "ok"}">${p.error ? "Needs attention" : "Connected"}</span>`) + `
+      <div class="row" style="margin-top:12px"><span style="flex:1;font-size:13px"><b>${esc(p.server || "Jellyfin")}</b>${p.user ? ` <span class="faint">as ${esc(p.user)}</span>` : ""}
+        <span class="faint"> · ${esc(line)}</span></span>
+        <button class="btn" data-action="jellyfin-sync" ${p.running ? "disabled" : ""}>Sync now</button>
+        <button class="btn ghost" data-action="jellyfin-disconnect">Disconnect</button></div>`;
+  }
+  return head("") + `
+    <form class="row" data-form="jellyfin" style="margin-top:12px;flex-wrap:wrap">
+      <input class="input" name="url" placeholder="http://192.168.1.20:8096" autocomplete="off" spellcheck="false" required style="flex:2;min-width:220px">
+      <input class="input" name="username" placeholder="Username" autocomplete="off" spellcheck="false" required style="flex:1;min-width:120px">
+      <input class="input" name="password" type="password" placeholder="Password" autocomplete="off" style="flex:1;min-width:120px">
+      <button class="btn primary" type="submit">Connect</button>
+    </form>
+    <p class="faint" style="font-size:12px;margin-top:8px">Your password goes only to your Jellyfin server, once. TV Tracker keeps the sign-in token it gets back, and Disconnect signs it out.</p>`;
+}
+function repaintJellyfin(p) {
+  const el = $("#jellyfin-setting");
+  if (el) el.innerHTML = jellyfinSetting(p);
+}
+const refreshJellyfin = () => api("/api/jellyfin").then(repaintJellyfin).catch(() => {});
+actions["jellyfin-sync"] = async (b) => {
+  b.disabled = true;
+  try { const p = await post("/api/jellyfin/sync"); repaintJellyfin(p); const r = p.last_result; toast(r?.episodes_marked ? `Marked ${plural(r.episodes_marked, "episode")} from Jellyfin` : "Up to date with Jellyfin"); }
+  catch (e) { fail(e); refreshJellyfin(); }
+};
+actions["jellyfin-disconnect"] = async () => {
+  const ok = await ask({ title: "Disconnect Jellyfin?", body: "TV Tracker stops reading your Jellyfin plays. Episodes already marked stay marked.",
+    actions: [{ label: "Cancel", value: false }, { label: "Disconnect", value: true, kind: "primary" }] });
+  if (!ok) return;
+  try { repaintJellyfin(await api("/api/jellyfin", { method: "DELETE" })); } catch (e) { fail(e); }
+};
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest("[data-form=jellyfin]");
+  if (!form) return;
+  e.preventDefault();
+  const btn = form.querySelector("button");
+  btn.disabled = true;
+  try {
+    const p = await post("/api/jellyfin/connect", { url: form.url.value, username: form.username.value, password: form.password.value });
+    repaintJellyfin(p); toast(`Connected to ${p.server}. Importing your Jellyfin history…`);
+  } catch (err) { fail(err); btn.disabled = false; }
+});
+
 // ---- importing files (settings + onboarding): CSV/JSON lists and Netflix history
 async function importFile(file) {
   const text = await file.text();
@@ -1542,6 +1595,7 @@ function connectEvents() {
   });
   es.addEventListener("library", softRefresh);
 es.addEventListener("plex", (e) => { if (!plexFlow) repaintPlex(JSON.parse(e.data)); });
+es.addEventListener("jellyfin", (e) => repaintJellyfin(JSON.parse(e.data)));
   es.addEventListener("show", (e) => {
     const { id } = JSON.parse(e.data);
     if (current.route === "show" && Number(current.arg) === id && !dialog.open) {

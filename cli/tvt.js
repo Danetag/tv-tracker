@@ -36,6 +36,7 @@ Data
   import <file.csv|file.json> [--dry-run] [--profile NAME]
                                     lists, or a Netflix viewing-history CSV as downloaded
   plex [sync]                       Plex connection status, or check for new plays now
+  jellyfin [sync]                   Jellyfin connection status, or check for new plays now
   export [--path backup.json]
   settings [--region FR] [--notify true|false] [--tmdb-api-key KEY]
 
@@ -55,7 +56,7 @@ const VERBS = {
   add: ["add_show", "show"], status: ["set_status", "show", "status"], remove: ["remove_show", "show"],
   watched: ["mark_watched", "show", "episodes"], unwatched: ["unmark_watched", "show", "episodes"],
   pass: ["pass", "show"], seen: ["seen", "show"], unhide: ["unhide", "show"], sync: ["sync"], settings: ["settings"],
-  plex: ["plex", "action"],
+  plex: ["plex", "action"], jellyfin: ["jellyfin", "action"],
 };
 const ALIASES = { at: "watched_at", "dry-run": "dry_run", "tmdb-api-key": "tmdb_api_key" };
 
