@@ -136,6 +136,16 @@ function go(hash) {
   win.show();
 }
 
+// Feedback goes to GitHub forms, prefilled with the version and OS only
+const REPO = "https://github.com/Danetag/tv-tracker";
+function feedbackUrl(kind) {
+  if (kind === "waitlist") return `${REPO}/discussions/7`;
+  if (kind === "idea") return `${REPO}/issues/new?template=feature_request.yml`;
+  const os = { darwin: "macOS", win32: "Windows", linux: "Linux" }[process.platform] || process.platform;
+  const q = new URLSearchParams({ template: "bug_report.yml", version: app.getVersion(), os: `${os} ${process.getSystemVersion?.() || ""} (${process.arch})`.trim() });
+  return `${REPO}/issues/new?${q}`;
+}
+
 function buildMenu() {
   const template = [
     ...(isMac
@@ -194,8 +204,11 @@ function buildMenu() {
     {
       role: "help",
       submenu: [
-        { label: "TV Tracker on GitHub", click: () => shell.openExternal("https://github.com/Danetag/tv-tracker") },
-        { label: "Report an Issue", click: () => shell.openExternal("https://github.com/Danetag/tv-tracker/issues") },
+        { label: "Report a Bug…", click: () => shell.openExternal(feedbackUrl("bug")) },
+        { label: "Suggest a Feature…", click: () => shell.openExternal(feedbackUrl("idea")) },
+        { label: "Phone App: Vote for It…", click: () => shell.openExternal(feedbackUrl("waitlist")) },
+        { type: "separator" },
+        { label: "TV Tracker on GitHub", click: () => shell.openExternal(REPO) },
         { type: "separator" },
         { label: "TMDB (data source)", click: () => shell.openExternal("https://www.themoviedb.org/") },
       ],
