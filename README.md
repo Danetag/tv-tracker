@@ -14,6 +14,16 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ffb547" alt="MIT license"></a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/Danetag/tv-tracker/releases/latest/download/TV-Tracker-mac-arm64.dmg"><img src="https://img.shields.io/badge/Download_for_macOS_(Apple_silicon)-1d1d1f?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS (Apple silicon)"></a>
+  <a href="https://github.com/Danetag/tv-tracker/releases/latest/download/TV-Tracker-mac-x64.dmg"><img src="https://img.shields.io/badge/macOS_(Intel)-1d1d1f?style=for-the-badge&logo=apple&logoColor=white" alt="macOS (Intel)"></a>
+  <br>
+  <a href="https://github.com/Danetag/tv-tracker/releases/latest/download/TV-Tracker-windows-setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
+  <a href="https://github.com/Danetag/tv-tracker/releases/latest/download/TV-Tracker-linux-x86_64.AppImage"><img src="https://img.shields.io/badge/Download_for_Linux-e95420?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux"></a>
+</p>
+
+<p align="center"><sub>Always the latest version · free · <a href="#download">first-launch notes</a> · <a href="https://github.com/Danetag/tv-tracker/releases">all files</a></sub></p>
+
 ![Up next](docs/up-next.jpg)
 
 TV Time shut down in July 2026 and took everyone's watch history with it. TV Tracker
@@ -50,7 +60,7 @@ two minutes, and either of TMDB's credentials (the API Key or the longer API Rea
 
 ### Download
 
-Installers for each release are on the [Releases page](https://github.com/Danetag/tv-tracker/releases):
+The buttons at the top always download the latest release. Every file (Intel and ARM builds, `.zip`, `.tar.gz`, checksums) is on the [Releases page](https://github.com/Danetag/tv-tracker/releases).
 
 | OS | File | First launch |
 |---|---|---|
