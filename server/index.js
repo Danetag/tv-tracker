@@ -13,6 +13,7 @@ const tmdb = require("./tmdb");
 const sync = require("./sync");
 const taste = require("./taste");
 const { route, httpError, num, createServer } = require("./http");
+const { yearReview } = require("./year");
 const { recommendations, remember, seenFeatures, passedTitles, sameTitle, SKIP_GENRES } = require("./recommend");
 const { createImporter, csvRows } = require("./importer");
 const plex = require("./plex");
@@ -37,7 +38,7 @@ const bump = () => { libVersion++; sse("library", { v: libVersion }); };
 const Q = {
   library: prep(`
     SELECT s.id, s.name, s.poster_path, s.backdrop_path, s.first_air_date, s.status, s.list_status, s.added_at,
-           s.genres, s.runtime, s.networks, s.synced_at,
+           s.genres, s.runtime, s.networks, s.synced_at, s.rating,
            COALESCE(a.aired, 0) AS aired, COALESCE(a.total, 0) AS total, a.next_air_date,
            COALESCE(w.watched, 0) AS watched, COALESCE(w.watched_aired, 0) AS watched_aired, w.last_watched_at, w.last_k
     FROM shows s
@@ -145,6 +146,7 @@ function libraryRow(r) {
     status: r.status,
     list_status: r.list_status,
     state,
+    rating: r.rating,
     added_at: r.added_at,
     genres: json(r.genres) || [],
     networks: json(r.networks) || [],
@@ -275,6 +277,7 @@ async function showDetail(id) {
     poster: tmdb.posterLarge(d.poster_path),
     backdrop: tmdb.backdropUrl(d.backdrop_path),
     list_status: row?.list_status || null,
+    rating: row?.rating || null,
     library: row ? libraryFor(id) : null,
     up_next: row ? upNextFor(id) : null,
   });
@@ -374,6 +377,16 @@ route("POST", "/api/shows/:id/status", async ({ params, body }) => {
   stmt.undismissShow.run(id);
   bump();
   if (created) sync.syncShow(id).then(() => { sse("show", { id }); bump(); }).catch(() => {});
+  return { ok: true, library: libraryFor(id) };
+});
+
+route("POST", "/api/shows/:id/rating", ({ params, body }) => {
+  const id = num(params.id, "id");
+  const rating = body.rating ?? null;
+  if (![null, 1, 2, 3].includes(rating)) throw httpError(400, "Rating must be 1 (not for me), 2 (liked it), 3 (loved it) or null");
+  if (!stmt.getShow.get(id)) throw httpError(404, "Add the show to your library before rating it");
+  db.prepare(`UPDATE shows SET rating = ? WHERE id = ?`).run(rating, id);
+  bump();
   return { ok: true, library: libraryFor(id) };
 });
 
@@ -526,6 +539,12 @@ route("GET", "/api/stats", () => {
   };
 });
 
+route("GET", "/api/year", ({ query }) => {
+  const y = query.get("y");
+  if (y && !/^\d{4}$/.test(y)) throw httpError(400, "y must be a year, like 2026");
+  return yearReview(Number(y) || null);
+});
+
 route("GET", "/api/search", async ({ query }) => {
   const q = (query.get("q") || "").trim();
   if (!q) return [];
@@ -648,7 +667,7 @@ route("GET", "/api/backup", ({ res }) => {
     app: "tv-tracker",
     format: 1,
     exported_at: new Date().toISOString(),
-    shows: db.prepare(`SELECT id, name, poster_path, backdrop_path, first_air_date, status, list_status, added_at FROM shows`).all(),
+    shows: db.prepare(`SELECT id, name, poster_path, backdrop_path, first_air_date, status, list_status, added_at, rating FROM shows`).all(),
     watched: db.prepare(`SELECT show_id, season_number, episode_number, watched_at FROM watched_episodes`).all(),
     dismissed: db.prepare(`SELECT show_id, name, poster, dismissed_at, features FROM dismissed_shows`).all(),
   };
@@ -659,9 +678,11 @@ route("POST", "/api/restore", ({ body }) => {
   let shows = 0, watched = 0;
   tx(() => {
     for (const s of body.shows) {
-      if (stmt.getShow.get(s.id)) continue;
-      stmt.upsertShow.run({ ...s, following: s.list_status === "following" ? 1 : 0, list_status: s.list_status || "following" });
-      shows++;
+      if (!stmt.getShow.get(s.id)) {
+        stmt.upsertShow.run({ ...s, following: s.list_status === "following" ? 1 : 0, list_status: s.list_status || "following" });
+        shows++;
+      }
+      if ([1, 2, 3].includes(s.rating)) db.prepare(`UPDATE shows SET rating = ? WHERE id = ? AND rating IS NULL`).run(s.rating, s.id);
     }
     for (const w of body.watched || []) watched += stmt.markWatchedAt.run(w).changes;
     for (const d of body.dismissed || []) {

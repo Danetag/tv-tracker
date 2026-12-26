@@ -389,6 +389,8 @@ select.select:focus, input.input:focus { border-color: var(--tally); }
 .hero .facts { display: flex; flex-wrap: wrap; gap: 6px 16px; font: 12px/1.4 var(--mono); color: var(--paper-dim); letter-spacing: 0.02em; margin-bottom: 18px; }
 .hero .facts span + span::before { content: "/"; margin-right: 16px; color: var(--paper-faint); }
 .hero .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.rate { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
+.rate > span { font: 12px/1.4 var(--mono); color: var(--paper-dim); }
 .back { display: inline-flex; align-items: center; gap: 6px; color: var(--paper-dim); font-size: 13px; position: absolute; top: 40px; left: 44px; z-index: 2; cursor: pointer; background: none; border: 0; padding: 0; }
 .back:hover { color: var(--paper); }
 
@@ -755,3 +757,24 @@ h2.section .link + .link { margin-left: 10px; }
   border-radius: var(--r); background: var(--panel); font-size: 14px; color: var(--paper-dim); }
 .tidy-note svg { width: 16px; height: 16px; color: var(--tally); flex: none; }
 .tidy-note span { flex: 1; } .tidy-note b { color: var(--paper); }
+
+/* ------------------------------------------------------------ year in review, rating */
+.year { display: grid; grid-template-columns: minmax(280px, 460px) minmax(280px, 1fr); gap: 40px; align-items: start; }
+.year-card { width: 100%; height: auto; aspect-ratio: 4 / 5; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line); }
+.year .section { margin-top: 0; }
+.year-facts { margin: 28px 0 0; }
+.year-facts div { display: grid; grid-template-columns: 130px 1fr; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.year-facts dt { color: var(--paper-dim); }
+.year-facts dd { margin: 0; }
+.year-facts a { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+.year-facts a:hover { text-decoration-color: currentColor; }
+.year-note { max-width: 60ch; margin: 20px 0 0; color: var(--paper-dim); font-size: 13px; }
+.rate-one { display: grid; grid-template-columns: 240px minmax(0, 480px); gap: 40px; align-items: center; }
+.rate-one .ph { width: 100%; aspect-ratio: 2 / 3; border-radius: var(--r-lg); }
+.rate-one h2 { margin: 10px 0 0; font: 640 34px/1.1 var(--display); letter-spacing: -0.02em; }
+.rate-sub { margin: 10px 0 24px; color: var(--paper-dim); }
+.rate-choices { display: grid; gap: 10px; max-width: 320px; }
+.rate-choices .btn { justify-content: space-between; }
+.rate-choices kbd { font: 12px/1 var(--mono); color: var(--paper-faint); }
+.rate-more { display: flex; gap: 8px; margin-top: 16px; }
+@media (max-width: 900px) { .year { grid-template-columns: minmax(0, 460px); } .rate-one { grid-template-columns: 160px minmax(0, 1fr); gap: 24px; } }

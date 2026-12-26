@@ -118,6 +118,7 @@ async function backfillDismissed() {
 
 // ---- model --------------------------------------------------------------------
 
+const RATED = { 1: 2, 2: 1, 3: 2.5 }; // how much a rating counts (1 against, 2 and 3 for)
 const MIN_PASSES_FOR_BAR = 50, BAR_PERCENTILE = 0.9;
 
 // How much one show says about you, by episodes watched. A pilot is weak evidence either way;
@@ -131,19 +132,20 @@ function buildModel() {
   let nPos = 0, nNeg = 0;
   const add = (m, f, w) => { for (const t of tokens(f)) m.set(t, (m.get(t) || 0) + w); };
 
-  // positives: shows you follow, or archived after watching
+  // positives: shows you follow, or archived after watching. Your own rating overrules both
+  // status and episode count: finishing a show isn't the same as loving it.
   const rows = db.prepare(`
     SELECT s.*, (SELECT COUNT(*) FROM watched_episodes w WHERE w.show_id = s.id AND w.season_number > 0) AS n
-    FROM shows s WHERE s.list_status IN ('following', 'archived')`).all();
+    FROM shows s WHERE s.list_status IN ('following', 'archived') AND s.rating IS NULL OR s.rating > 1`).all();
   for (const s of rows) {
-    if (!s.n && s.list_status !== "following") continue;
-    const w = (s.list_status === "following" ? 1 : 0.7) * likeWeight(s.n);
+    if (!s.rating && !s.n && s.list_status !== "following") continue;
+    const w = s.rating ? RATED[s.rating] : (s.list_status === "following" ? 1 : 0.7) * likeWeight(s.n);
     const f = withFacts(featuresOf(s), s.id);
     add(pos, f, w);
     Object.assign(names, f.names);
     nPos += w;
   }
-  // negatives: passed-on recommendations + dropped shows
+  // negatives: passed-on recommendations + dropped shows + ones you rated "not for me"
   const passes = db.prepare(`SELECT show_id, features FROM dismissed_shows WHERE features IS NOT NULL AND features != '{}'`).all()
     .map((r) => withFacts(JSON.parse(r.features), r.show_id));
   for (const f of passes) {
@@ -152,8 +154,8 @@ function buildModel() {
   }
   for (const s of db.prepare(`
     SELECT s.*, (SELECT COUNT(*) FROM watched_episodes w WHERE w.show_id = s.id AND w.season_number > 0) AS n
-    FROM shows s WHERE s.list_status = 'dropped'`).all()) {
-    const w = dropWeight(s.n);
+    FROM shows s WHERE s.list_status = 'dropped' AND s.rating IS NULL OR s.rating = 1`).all()) {
+    const w = s.rating ? RATED[1] : dropWeight(s.n);
     add(neg, withFacts(featuresOf(s), s.id), w);
     nNeg += w;
   }

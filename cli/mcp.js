@@ -24,7 +24,7 @@ const toolList = () =>
     annotations: {
       readOnlyHint: READ_ONLY.has(o.name),
       destructiveHint: DESTRUCTIVE.has(o.name),
-      idempotentHint: READ_ONLY.has(o.name) || ["import_shows", "set_status", "add_show", "mark_watched"].includes(o.name),
+      idempotentHint: READ_ONLY.has(o.name) || ["import_shows", "set_status", "rate", "add_show", "mark_watched"].includes(o.name),
       openWorldHint: ["search", "explore", "recommendations", "import_shows", "sync"].includes(o.name),
     },
   }));

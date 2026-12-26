@@ -36,6 +36,8 @@ is a single SQLite file on your computer, and show data comes from [TMDB](https:
 - **Calendar**: upcoming episodes for the shows you follow, laid out like TV listings. Netflix-style season drops are grouped into one line.
 - **My shows**: watching, not started, caught up, completed, interested, archived and dropped, with progress on every poster.
 - **Show pages**: seasons and episodes, mark one, a whole season, or "watched up to here". Where to stream it in your region.
+- **Ratings**: not for me, liked it or loved it. Rate your whole library one poster at a time; it steers your recommendations.
+- **Year in review**: hours, top shows, busiest month and longest binge, on a picture you can save.
 - **Recommendations that learn**: every show you keep, pass on, drop or mark as seen trains a small taste model (themes, networks, creators, genre, language, era, how well known). Recent watching counts more than old history.
 - **Stats**: episodes, time spent, completed shows, monthly and weekday activity, top genres.
 - **Native app** for macOS, Windows and Linux: unwatched-episode badge (macOS dock, Linux launchers), an optional daily "airing today" notification, keyboard shortcuts, remembers its window.
@@ -174,8 +176,8 @@ tvt help                 # everything else; add --json to any command
 Output is a table in a terminal and JSON when piped, so it composes with `jq` and scripts.
 
 **MCP.** `tvt mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio with 23 tools:
-library, show, up_next, calendar, history, stats, search, recommendations, explore, import_shows, mark_watched,
-set_status, pass, seen, plex, jellyfin, export and more. Point any MCP client at it:
+library, show, up_next, calendar, history, stats, year, search, recommendations, explore, import_shows, mark_watched,
+set_status, rate, pass, seen, plex, jellyfin, export and more. Point any MCP client at it:
 
 ```sh
 claude mcp add tv-tracker -- node /path/to/tv-tracker/cli/tvt.js mcp     # Claude Code

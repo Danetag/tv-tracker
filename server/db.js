@@ -104,6 +104,7 @@ for (const [c, type] of [
   ["original_language", "TEXT"],
   ["vote_count", "INTEGER"],
   ["popularity", "REAL"],
+  ["rating", "INTEGER"], // yours: 1 not for me, 2 liked it, 3 loved it
   ["synced_at", "INTEGER"], // ms epoch of last successful TMDB sync
 ]) {
   showCols = cols("shows");

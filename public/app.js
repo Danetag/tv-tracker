@@ -160,6 +160,8 @@ const ROUTES = {
   shows: renderShows,
   explore: renderExplore,
   stats: renderStats,
+  year: renderYear,
+  rate: renderRate,
   settings: renderSettings,
   welcome: renderWelcome,
   show: renderShow,
@@ -171,7 +173,7 @@ function route() {
   scrollMemo.set(prevKey, main.scrollTop);
   current = parseHash();
   document.body.classList.toggle("onboarding", current.route === "welcome");
-  const navKey = current.route === "show" || current.route === "search" ? null : current.route;
+  const navKey = { show: "", search: "", year: "stats", rate: "shows" }[current.route] ?? current.route;
   $$("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === navKey));
   if (current.route !== "search" && document.activeElement !== searchInput) searchInput.value = "";
   const fn = ROUTES[current.route] || renderUpNext;
@@ -493,6 +495,7 @@ const SORTS = {
   name: { label: "Name", fn: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) },
   left: { label: "Most left", fn: (a, b) => b.left - a.left },
   next: { label: "Next airing", fn: (a, b) => (a.next_air_date || "9999").localeCompare(b.next_air_date || "9999") },
+  rating: { label: "Your rating", fn: (a, b) => (b.rating || 0) - (a.rating || 0) || a.name.localeCompare(b.name) },
   added: { label: "Recently added", fn: (a, b) => (b.added_at || "").localeCompare(a.added_at || "") },
 };
 let showSort = localStorage.getItem("showSort") || "recent";
@@ -600,7 +603,7 @@ function paintShows(lib, arg) {
     all: "Your library is empty. Find shows in Explore.",
   }[filter.key];
   view.innerHTML = `
-    <header class="page-head"><div class="grow"><div class="eyebrow">${plural(lib.length, "show")} in your library</div><h1>My shows</h1></div>${sort}</header>
+    <header class="page-head"><div class="grow"><div class="eyebrow">${plural(lib.length, "show")} in your library</div><h1>My shows</h1></div>${unrated(lib).length ? `<a class="btn" href="#rate">Rate your shows</a>` : ""}${sort}</header>
     <div class="toolbar"><div class="chips">${chips}</div></div>
     ${(() => { const n = lib.filter(onlyTried).length; return n >= 3 ? `<div class="tidy-note">${ICON.check}<span><b>${plural(n, "show")}</b> you only tried an episode or two of, a while ago.</span><a class="btn sm" href="#shows/tidy">Tidy up</a></div>` : ""; })()}
     ${shows.length ? `<div class="grid">${shows.map(libraryCard).join("")}</div>` : `<div class="empty"><p>${esc(empty)}</p><a class="btn" href="#explore">Explore</a></div>`}`;
@@ -909,6 +912,7 @@ function renderShow(id, t) {
 const today = () => todayStr();
 const isAired = (ep) => ep.air_date && ep.air_date <= today();
 
+const RATINGS = [[1, "Not for me"], [2, "Liked it"], [3, "Loved it"]];
 function paintShow() {
   const s = S.show;
   const regular = s.seasons.filter((x) => x.season_number > 0);
@@ -934,6 +938,11 @@ function paintShow() {
        <button class="btn" data-action="show-status" data-status="interested">Interested</button>
        <button class="btn ghost" data-action="show-status" data-status="dropped" title="You started it and gave up">Dropped</button>`;
 
+  const rateCtl = st && st !== "interested"
+    ? `<div class="rate"><span id="rate-label">Your rating</span><div class="segmented" role="group" aria-labelledby="rate-label">${RATINGS.map(([v, l]) =>
+        `<button class="${s.rating === v ? "on" : ""}" aria-pressed="${s.rating === v}" data-action="rate" data-rating="${v}" ${s.rating === v ? `title="Click again to clear"` : ""}>${l}</button>`).join("")}</div></div>`
+    : "";
+
   view.innerHTML = `
     <div class="hero">
       <div class="hero-bg">${s.backdrop ? `<img src="${esc(s.backdrop)}" alt="" decoding="async">` : ""}</div>
@@ -944,6 +953,7 @@ function paintShow() {
           <h1>${esc(s.name)}</h1>
           <div class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</div>
           <div class="actions">${statusCtl}</div>
+          ${rateCtl}
         </div>
       </div>
     </div>
@@ -1155,6 +1165,27 @@ actions["season-toggle"] = (b) => {
   const list = season.episodes.filter((e) => isAired(e) && (all ? e.watched_at : !e.watched_at)).map((e) => [season.season_number, e.episode_number]);
   if (list.length) markEpisodes(list, !all, `${all ? "Unmarked" : "Watched"} ${season.name}`);
 };
+async function saveRating(id, rating) {
+  const { library } = await post(`/api/shows/${id}/rating`, { rating });
+  patchCache(`/api/shows/${id}`, (c) => { c.rating = rating; c.library = library; });
+  patchCache("/api/library", (lib) => {
+    const i = lib.findIndex((x) => x.id === id);
+    if (i >= 0 && library) lib[i] = library;
+  });
+  cache.delete("/api/recommendations");
+  return library;
+}
+actions.rate = async (b) => {
+  const s = S.show, v = Number(b.dataset.rating), rating = s.rating === v ? null : v;
+  b.disabled = true;
+  try {
+    s.library = await saveRating(s.id, rating);
+    s.rating = rating;
+    if (S.show !== s || current.route !== "show") return;
+    paintShow();
+    $(`[data-action=rate][data-rating="${v}"]`)?.focus();
+  } catch (e) { b.disabled = false; fail(e); }
+};
 actions["show-status"] = async (b) => {
   const status = b.dataset.status;
   const s = S.show;
@@ -1226,7 +1257,7 @@ function paintStats(st, lib, history) {
     (groups.get(d) || groups.set(d, []).get(d)).push(h);
   }
   view.innerHTML = `
-    <header class="page-head"><div class="grow"><div class="eyebrow">Since you started tracking</div><h1>Stats</h1></div></header>
+    <header class="page-head"><div class="grow"><div class="eyebrow">Since you started tracking</div><h1>Stats</h1></div><a class="btn" href="#year">Your year in review</a></header>
     <div class="stat-row">
       <div class="stat"><b>${fmt.n(st.episodes)}</b><span>Episodes watched</span></div>
       <div class="stat"><b>${days}<small>d</small> ${hours}<small>h</small></b><span>Time watching</span></div>
@@ -1268,6 +1299,131 @@ actions["history-unwatch"] = async (b) => {
     toast(`Unmarked S${pad(s)}E${pad(e)}`, { action: { label: "Undo", fn: () => post(`/api/shows/${id}/episodes`, { episodes: [[s, e]], watched: true }).then((r2) => { afterWatchChange(id, { ...r2, watchedFlag: true }); route(); }).catch(fail) } });
   } catch (err) { fail(err); }
 };
+
+// ------------------------------------------------------------------ YEAR IN REVIEW
+
+const yearLabels = {
+  number: (n) => fmt.n(n),
+  hours: (m) => (m < 60 ? plural(m, "minute") : plural(Math.round(m / 60), "hour")),
+  month: (m, style = "long") => new Date(2024, m - 1, 15).toLocaleDateString(undefined, { month: style }),
+  day: (d) => parseDay(d).toLocaleDateString(undefined, { month: "long", day: "numeric" }),
+};
+function renderYear(arg, t) {
+  swr([/^\d{4}$/.test(arg) ? `/api/year?y=${arg}` : "/api/year"], t, paintYear, `<div class="skel skel-title"></div>`);
+}
+async function paintYear(d) {
+  const L = yearLabels;
+  const years = [...new Set([d.year, ...d.years])].sort((a, b) => b - a);
+  const pick = years.length > 1 ? dropdown("year", years.map((y) => [String(y), String(y)]), String(d.year), { label: "Year" }) : "";
+  const head = `<header class="page-head"><div class="grow"><div class="eyebrow"><a href="#stats">Stats</a> / Year in review</div><h1>Your ${d.year} in TV</h1></div>${pick}${d.episodes ? `<button class="btn primary" data-action="year-save" disabled>Save as image</button>` : ""}</header>`;
+  const note = d.not_counted ? `<p class="year-note">${plural(d.not_counted, "episode")} from ${d.year} ${d.not_counted === 1 ? "isn't" : "aren't"} counted. ${d.not_counted === 1 ? "It was" : "They were"} imported or checked off in bulk, so the app can't tell when you watched them.</p>` : "";
+  if (!d.episodes) {
+    view.innerHTML = head + `<div class="empty"><h3>Nothing to look back on yet</h3><p>Check off episodes as you watch them and your ${d.year} builds up here.</p></div>${note}`;
+    return;
+  }
+  const facts = [
+    ["Busiest month", `${esc(L.month(d.best_month))}, ${L.hours(d.months[d.best_month - 1].minutes)}`],
+    d.binge && ["Longest binge", `${plural(d.binge.episodes, "episode")} of <a href="#show/${d.binge.show_id}">${esc(d.binge.name)}</a> on ${esc(L.day(d.binge.day))}`],
+    ["Days with TV", fmt.n(d.days)],
+    d.top_genres.length && ["Top genres", esc(d.top_genres.map((g) => g.name).join(", "))],
+    d.loved.length && ["Loved", d.loved.map((s) => `<a href="#show/${s.id}">${esc(s.name)}</a>`).join(", ")],
+  ].filter(Boolean);
+  const alt = `My year in TV, ${d.year}: ${L.hours(d.minutes)}, ${plural(d.episodes, "episode")}, ${plural(d.shows, "show")}. Most watched: ${d.top_shows.slice(0, 3).map((s) => s.name).join(", ")}.`;
+  view.innerHTML = `${head}
+    <div class="year">
+      <canvas class="year-card" width="1080" height="1350" role="img" aria-label="${esc(alt)}"></canvas>
+      <div>
+        <h2 class="section">Most watched</h2>
+        <div class="rank">${d.top_shows.map((s) => `
+          <div class="rank-row" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">${img(s.poster, "", { w: 30, h: 45 })}
+            <div><div class="t">${esc(s.name)}</div><div class="bar"><i style="width:${(s.minutes / d.top_shows[0].minutes) * 100}%"></i></div></div>
+            <span class="n">${plural(s.episodes, "ep")} · ${L.hours(s.minutes)}</span></div>`).join("")}</div>
+        <dl class="year-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
+        ${note}
+      </div>
+    </div>`;
+  const canvas = $(".year-card");
+  canvas.dataset.year = d.year;
+  await drawYear(canvas, d, L);
+  const save = $("[data-action=year-save]");
+  if (save && canvas.isConnected) save.disabled = false;
+}
+actions["year-save"] = () => {
+  const canvas = $(".year-card");
+  try {
+    canvas.toBlob((blob) => {
+      if (!blob) return toast("Couldn't make the image. Try again.");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `my-${canvas.dataset.year}-in-tv.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    }, "image/png");
+  } catch (e) { fail(e); }
+};
+
+// ------------------------------------------------------------------ RATE YOUR SHOWS
+// One poster at a time, most watched first.
+
+const rateSkipped = new Set(); // for this session: skipping isn't an answer
+let rateDone = []; // [{ id, rated }], for Back
+const unrated = (lib) => (lib || []).filter((s) => !s.rating && s.watched > 0 && s.list_status !== "interested");
+const rateQueue = () => unrated(cached("/api/library")).filter((s) => !rateSkipped.has(s.id)).sort((a, b) => b.watched - a.watched || a.id - b.id);
+function renderRate(_, t) {
+  rateDone = [];
+  swr(["/api/library"], t, paintRate);
+}
+function paintRate() {
+  const queue = rateQueue(), s = queue[0];
+  const head = `<header class="page-head"><div class="grow"><div class="eyebrow"><a href="#shows">My shows</a> / Rate</div><h1>Rate your shows</h1></div></header>`;
+  const back = rateDone.length ? `<button class="btn ghost" data-action="rate-back">Back</button>` : "";
+  if (!s) {
+    const skipped = unrated(cached("/api/library")).length;
+    view.innerHTML = head + `<div class="empty"><h3>${skipped ? "That's the end of the list" : "Every show you've watched is rated"}</h3><p>${skipped ? `You skipped ${plural(skipped, "show")}. They'll be here next time.` : "You can change a rating on the show's page."}</p>${back} <a class="btn primary" href="#explore">See your recommendations</a></div>`;
+    return;
+  }
+  const next = queue[1]?.poster;
+  if (next) new Image().src = next;
+  view.innerHTML = `${head}
+    <div class="rate-one" data-id="${s.id}">
+      ${img(s.poster, "", { name: s.name, cls: "poster-lg" })}
+      <div>
+        <div class="eyebrow">${plural(queue.length, "show")} to go</div>
+        <h2 aria-live="polite">${esc(s.name)}</h2>
+        <p class="rate-sub">${esc([(s.first_air_date || "").slice(0, 4), `${s.watched} of ${plural(s.aired, "episode")} watched`, s.list_status === "dropped" ? "Dropped" : ""].filter(Boolean).join(" · "))}</p>
+        <div class="rate-choices">${RATINGS.map(([v, l]) => `<button class="btn lg" data-action="rate-one" data-rating="${v}">${l}<kbd>${v}</kbd></button>`).join("")}</div>
+        <div class="rate-more"><button class="btn ghost" data-action="rate-skip">Skip</button>${back}</div>
+      </div>
+    </div>`;
+}
+let rateBusy = false;
+async function rateMove(fn) {
+  if (rateBusy) return;
+  rateBusy = true;
+  try { await fn(); if (current.route === "rate") paintRate(); } catch (e) { fail(e); } finally { rateBusy = false; }
+}
+actions["rate-one"] = (b) => rateMove(async () => {
+  const id = Number($(".rate-one").dataset.id);
+  await saveRating(id, Number(b.dataset.rating));
+  rateDone.push({ id, rated: true });
+});
+actions["rate-skip"] = () => rateMove(async () => {
+  const id = Number($(".rate-one").dataset.id);
+  rateSkipped.add(id);
+  rateDone.push({ id });
+});
+actions["rate-back"] = () => rateMove(async () => {
+  const last = rateDone[rateDone.length - 1];
+  if (!last) return;
+  if (last.rated) await saveRating(last.id, null);
+  rateSkipped.delete(last.id);
+  rateDone.pop();
+});
+document.addEventListener("keydown", (e) => {
+  if (current.route !== "rate" || e.repeat || e.metaKey || e.ctrlKey || e.altKey || dialog.open || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+  const b = { 1: "[data-rating='1']", 2: "[data-rating='2']", 3: "[data-rating='3']", s: "[data-action=rate-skip]", Backspace: "[data-action=rate-back]" }[e.key];
+  if (b) $(`#view ${b}`)?.click();
+});
 
 // ------------------------------------------------------------------ SETTINGS
 
@@ -1544,6 +1700,7 @@ document.addEventListener("submit", async (e) => {
   } catch (err) { fail(err); btn.disabled = false; }
 });
 changeHandlers.region = (el) => post("/api/settings", { region: el.value }).then(() => toast(`Region set to ${el.value}`)).catch(fail);
+changeHandlers.year = (el) => go(`#year/${el.value}`);
 changeHandlers.notify = (el) => post("/api/settings", { notify: el.checked }).catch(fail);
 changeHandlers.restore = async (el) => {
   const file = el.files[0];
