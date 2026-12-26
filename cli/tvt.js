@@ -15,10 +15,12 @@ Your shows
   calendar [--days 30] [--from YYYY-MM-DD]
   history [--limit 50]
   stats
+  year [2026]                       your year in review
 
 Change things
   add <show> [--status following|interested|archived|dropped]
   status <show> <status>
+  rate <show> not_for_me|liked|loved|clear
   watched <show> [S01E01,S01E02] [--season N] [--through S03E04] [--at 2024-05-01]
   unwatched <show> [S01E01,...] [--season N]
   remove <show>
@@ -51,9 +53,9 @@ Talks to the running TV Tracker app when it's open, so its window updates live.
 // CLI verbs → ops (positional arguments map to the listed params, in order)
 const VERBS = {
   library: ["library"], show: ["show", "show"], "up-next": ["up_next"], next: ["up_next"], calendar: ["calendar"],
-  history: ["history"], stats: ["stats"], search: ["search", "query"], recs: ["recommendations"],
+  history: ["history"], stats: ["stats"], year: ["year", "year"], search: ["search", "query"], recs: ["recommendations"],
   recommendations: ["recommendations"], explore: ["explore"], hidden: ["hidden"], export: ["export"],
-  add: ["add_show", "show"], status: ["set_status", "show", "status"], remove: ["remove_show", "show"],
+  add: ["add_show", "show"], status: ["set_status", "show", "status"], remove: ["remove_show", "show"], rate: ["rate", "show", "rating"],
   watched: ["mark_watched", "show", "episodes"], unwatched: ["unmark_watched", "show", "episodes"],
   pass: ["pass", "show"], seen: ["seen", "show"], unhide: ["unhide", "show"], sync: ["sync"], settings: ["settings"],
   plex: ["plex", "action"], jellyfin: ["jellyfin", "action"],

@@ -30,10 +30,10 @@ function seedShows() {
   // days when many shows were added at once are imports too, not fresh interest
   const bulkAdds = new Set(db.prepare(`SELECT substr(added_at, 1, 10) d FROM shows GROUP BY d HAVING COUNT(*) >= 30`).all().map((r) => r.d));
   const rows = db.prepare(`
-    SELECT s.id, s.name, s.list_status, s.genres, s.added_at, COUNT(w.show_id) AS n,
+    SELECT s.id, s.name, s.list_status, s.rating, s.genres, s.added_at, COUNT(w.show_id) AS n,
            MAX(CASE WHEN substr(w.watched_at, 1, 10) NOT IN (SELECT value FROM json_each(@bulk)) THEN w.watched_at END) AS last_real
     FROM shows s LEFT JOIN watched_episodes w ON w.show_id = s.id AND w.season_number > 0
-    WHERE s.list_status IN ('following', 'archived', 'interested')
+    WHERE s.list_status IN ('following', 'archived', 'interested') AND COALESCE(s.rating, 2) > 1
     GROUP BY s.id`).all({ bulk: JSON.stringify([...bulk]) });
   const now = Date.now();
   const ts = (x) => Date.parse(x.replace(" ", "T") + "Z");
@@ -49,7 +49,7 @@ function seedShows() {
       const engagement = r.n ? 0.6 + 0.4 * Math.min(1, Math.log2(1 + r.n) / Math.log2(300)) : 0.55;
       const recency = 1 + 2.5 * Math.exp(-days / 45);
       const status = { following: 1, archived: 0.6, interested: 0.45 }[r.list_status];
-      return { id: r.id, name: r.name, watched: r.n > 0, genres: json(r.genres) || [], weight: engagement * recency * status };
+      return { id: r.id, name: r.name, watched: r.n > 0, genres: json(r.genres) || [], weight: engagement * recency * status * (r.rating === 3 ? 1.8 : 1) };
     })
     .sort((a, b) => b.weight - a.weight);
 }

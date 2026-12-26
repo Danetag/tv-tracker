@@ -134,3 +134,40 @@ test("removing a show hides it from recommendations; ?hide=0 doesn't", async () 
   const f = db.prepare(`SELECT features FROM dismissed_shows WHERE show_id = 900001`).get();
   assert.equal(f.features, "{}");
 });
+
+test("ratings: set, clear, validate, and survive a backup", async () => {
+  const { db } = require("../server/db");
+  const show = { id: 990100, name: "Rated", poster_path: null, backdrop_path: null, first_air_date: "2020-01-01", status: "Ended", list_status: "archived", rating: 3 };
+  assert.equal((await post("/api/restore", { app: "tv-tracker", shows: [show] })).status, 200);
+  const saved = async () => (await (await get("/api/backup")).json()).shows.find((s) => s.id === show.id).rating;
+  assert.equal(await saved(), 3);
+  const r = await (await post("/api/shows/990100/rating", { rating: 1 })).json();
+  assert.equal(r.library.rating, 1);
+  await post("/api/restore", { app: "tv-tracker", shows: [show] });
+  assert.equal(await saved(), 1, "a restore doesn't overwrite a newer rating");
+  assert.equal((await post("/api/shows/990100/rating", { rating: 7 })).status, 400);
+  assert.equal((await post("/api/shows/990101/rating", { rating: 2 })).status, 404);
+  await post("/api/shows/990100/rating", { rating: null });
+  assert.equal(await saved(), null);
+  db.exec("DELETE FROM shows WHERE id = 990100");
+});
+
+test("year in review counts viewings, not imports", async () => {
+  const { db, stmt } = require("../server/db");
+  const id = 990200;
+  stmt.upsertShow.run({ id, name: "Yearly", overview: "", poster_path: null, backdrop_path: null, first_air_date: "2019-01-01", status: "Ended", following: 1, list_status: "following" });
+  let ep = 0;
+  const mark = (at, n = 1) => { for (let i = 0; i < n; i++) stmt.markWatchedAt.run({ show_id: id, season_number: 1, episode_number: ++ep, watched_at: at }); };
+  mark("2019-03-10 12:00:00", 8); // a dated import without times: a real binge
+  mark("2019-05-04 15:01:07"); mark("2019-05-04 15:40:11");
+  mark("2019-06-15 15:22:33", 35); mark("2019-06-15 15:23:10", 5); // catching up: the small batch doesn't count either
+  mark("2019-08-20 15:22:33", 7); // a season checked off at once, on an otherwise quiet day
+  for (let i = 0; i < 60; i++) mark(`2019-07-15 15:${String(i).padStart(2, "0")}:09`); // 30 hours in one day
+  const y = await (await get("/api/year?y=2019")).json();
+  assert.deepEqual([y.episodes, y.minutes, y.shows, y.not_counted, y.best_month], [10, 300, 1, 107, 3]);
+  assert.deepEqual([y.binge.day, y.binge.episodes], ["2019-03-10", 8]);
+  assert.ok(y.years.includes(2019));
+  assert.equal((await (await get("/api/year?y=1999")).json()).episodes, 0);
+  assert.equal((await get("/api/year?y=abc")).status, 400);
+  db.exec(`DELETE FROM watched_episodes WHERE show_id = ${id}; DELETE FROM shows WHERE id = ${id}`);
+});

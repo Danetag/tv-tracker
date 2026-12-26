@@ -12,12 +12,14 @@ const epList = {
 };
 const ep = (s, e) => `S${String(s).padStart(2, "0")}E${String(e).padStart(2, "0")}`;
 
+const ratingName = { 1: "not_for_me", 2: "liked", 3: "loved" };
 const libRow = (s) => ({
   id: s.id,
   name: s.name,
   year: (s.first_air_date || "").slice(0, 4) || null,
   state: s.state,
   status: s.list_status,
+  my_rating: ratingName[s.rating] || null,
   progress: `${s.watched}/${s.aired}`,
   left: s.left,
   last_watched: s.last_episode ? ep(s.last_episode.season, s.last_episode.episode) : null,
@@ -61,7 +63,7 @@ const ops = [
       const d = await get(`/api/shows/${await resolveId(ref)}`);
       const out = {
         id: d.id, name: d.name, year: (d.first_air_date || "").slice(0, 4) || null, status: d.status,
-        in_library: d.list_status || null, genres: d.genres, networks: d.networks, runtime: d.runtime,
+        in_library: d.list_status || null, my_rating: ratingName[d.rating] || null, genres: d.genres, networks: d.networks, runtime: d.runtime,
         rating: d.vote_average ? +d.vote_average.toFixed(1) : null, overview: d.overview,
         where_to_watch: d.providers?.list?.map((p) => p.name) || [],
         seasons: d.seasons.map((s) => {
@@ -112,6 +114,16 @@ const ops = [
       const s = await get("/api/stats");
       if (Array.isArray(s.top_shows)) s.top_shows = s.top_shows.map(({ poster, ...x }) => x);
       return s;
+    },
+  },
+  {
+    name: "year",
+    description: "Year in review: hours, episodes, top shows, busiest month and longest binge. Leaves out episodes imported or checked off in bulk (not_counted). Defaults to this year.",
+    params: { year: { type: "number", description: "Like 2026" } },
+    run: async ({ year }) => {
+      const d = await get("/api/year" + (year ? `?y=${year}` : ""));
+      d.top_shows = d.top_shows.map(({ poster, rating, ...x }) => x);
+      return d;
     },
   },
   {
@@ -199,6 +211,18 @@ const ops = [
     run: async ({ show: ref, status: st }) => {
       const r = await post(`/api/shows/${await resolveId(ref)}/status`, { status: st });
       return r.library ? libRow(r.library) : r;
+    },
+  },
+  {
+    name: "rate",
+    description: "Rate a show in the library: not_for_me, liked, loved, or clear to remove the rating. Ratings steer recommendations and count more than how much was watched.",
+    params: { show, rating: { type: "string", enum: ["not_for_me", "liked", "loved", "clear"] } },
+    required: ["show", "rating"],
+    run: async ({ show: ref, rating }) => {
+      const value = { not_for_me: 1, liked: 2, loved: 3, clear: null }[rating];
+      if (value === undefined) throw new Error("rating must be not_for_me, liked, loved or clear");
+      const r = await post(`/api/shows/${await resolveId(ref)}/rating`, { rating: value });
+      return libRow(r.library);
     },
   },
   {

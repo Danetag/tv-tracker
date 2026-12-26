@@ -121,3 +121,17 @@ test("passing on a show hides its namesakes, and what you pass on stays out", as
   assert.ok(names.includes("Good One"), names.join());
   assert.ok(!names.includes("Bad One") && !names.includes("Shameless!"), names.join());
 });
+
+test("a rating overrules status and episode count", () => {
+  const weigh = (status, n, rating) => {
+    db.exec("DELETE FROM watched_episodes; DELETE FROM shows; DELETE FROM dismissed_shows;");
+    stmt.upsertShow.run({ id: 1, name: "S", overview: "", poster_path: null, backdrop_path: null, first_air_date: "2020-01-01", status: "Ended", following: 0, list_status: status });
+    for (let e = 1; e <= n; e++) stmt.markWatchedAt.run({ show_id: 1, season_number: 1, episode_number: e, watched_at: "2024-01-01 20:00:00" });
+    db.prepare("UPDATE shows SET rating = ? WHERE id = 1").run(rating);
+    const m = taste.buildModel();
+    return m.nPos - m.nNeg;
+  };
+  assert.ok(weigh("archived", 60, 1) < -1, "finished it, didn't like it");
+  assert.ok(weigh("following", 60, 3) > weigh("following", 60, 2));
+  assert.ok(weigh("dropped", 10, null) < 0 && weigh("dropped", 10, 2) > 0);
+});
