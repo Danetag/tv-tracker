@@ -160,10 +160,11 @@ test("year in review counts viewings, not imports", async () => {
   const mark = (at, n = 1) => { for (let i = 0; i < n; i++) stmt.markWatchedAt.run({ show_id: id, season_number: 1, episode_number: ++ep, watched_at: at }); };
   mark("2019-03-10 12:00:00", 8); // a dated import without times: a real binge
   mark("2019-05-04 15:01:07"); mark("2019-05-04 15:40:11");
-  mark("2019-06-15 15:22:33", 40); // a whole show checked off at once
+  mark("2019-06-15 15:22:33", 35); mark("2019-06-15 15:23:10", 5); // catching up: the small batch doesn't count either
+  mark("2019-08-20 15:22:33", 7); // a season checked off at once, on an otherwise quiet day
   for (let i = 0; i < 60; i++) mark(`2019-07-15 15:${String(i).padStart(2, "0")}:09`); // 30 hours in one day
   const y = await (await get("/api/year?y=2019")).json();
-  assert.deepEqual([y.episodes, y.minutes, y.shows, y.not_counted, y.best_month], [10, 300, 1, 100, 3]);
+  assert.deepEqual([y.episodes, y.minutes, y.shows, y.not_counted, y.best_month], [10, 300, 1, 107, 3]);
   assert.deepEqual([y.binge.day, y.binge.episodes], ["2019-03-10", 8]);
   assert.ok(y.years.includes(2019));
   assert.equal((await (await get("/api/year?y=1999")).json()).episodes, 0);

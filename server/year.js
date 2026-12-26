@@ -25,10 +25,11 @@ function believable(list) {
   const count = (items, key, by = () => 1) => { const m = new Map(); for (const x of items) m.set(key(x), (m.get(key(x)) || 0) + by(x)); return m; };
   const batchKey = (x) => x.show_id + "@" + x.at;
   const batches = count(list, batchKey);
+  const dated = list.filter((x) => !x.guessed);
+  // over the limit, it was a day of catching up: nothing on it can be trusted, small batches included
+  const perDay = count(dated, (x) => x.day, (x) => x.minutes);
   // a round time (midnight, noon) is a date without a time, as Netflix gives: same-second is normal there
-  const real = list.filter((x) => !x.guessed && (/:[03]0:00$/.test(x.at) || batches.get(batchKey(x)) < BATCH));
-  const perDay = count(real, (x) => x.day, (x) => x.minutes);
-  return real.filter((x) => perDay.get(x.day) <= DAY_MAX);
+  return dated.filter((x) => perDay.get(x.day) <= DAY_MAX && (/:[03]0:00$/.test(x.at) || batches.get(batchKey(x)) < BATCH));
 }
 
 function yearReview(wanted) {
