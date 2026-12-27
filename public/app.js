@@ -77,6 +77,7 @@ const ICON = {
   plus: `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`,
   x: `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>`,
   ext: `<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>`,
+  star: `<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/></svg>`,
   back: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg>`,
 };
 
@@ -191,7 +192,7 @@ async function swr(urls, myToken, paint, skeleton) {
     paint(...have);
     main.scrollTop = scrollMemo.get(key) || 0;
   } else {
-    view.innerHTML = skeleton || skeletonGrid();
+    view.innerHTML = skeleton || skelCards(12);
     main.scrollTop = 0;
   }
   try {
@@ -207,10 +208,13 @@ async function swr(urls, myToken, paint, skeleton) {
   }
 }
 
-function skeletonGrid(kind = "poster") {
-  const cell = `<div class="skel" style="aspect-ratio:2/3"></div>`;
-  return `<div class="skel skel-title"></div><div class="${kind === "ep" ? "ep-grid" : "grid"}">${cell.repeat(kind === "ep" ? 6 : 12)}</div>`;
-}
+// Loading placeholders have the shape of what replaces them, so nothing jumps
+const skelCard = `<div><div class="skel" style="aspect-ratio:2/3"></div><div class="skel skel-line"></div><div class="skel skel-line short"></div></div>`;
+const skelHead = (title) => `<header class="page-head"><div class="grow"><h1>${title}</h1></div></header>`;
+const skelCards = (n, cls = "grid") => `<div class="${cls}">${skelCard.repeat(n)}</div>`;
+const skelBlocks = (n, height) => `<div class="skel skel-block" style="height:${height}px"></div>`.repeat(n);
+
+const upLink = (route, label) => `<a class="up-link" href="#${route}">${ICON.back}${label}</a>`;
 
 function errorView(e) {
   if (e.code === "NO_KEY" || e.status === 412) {
@@ -308,7 +312,7 @@ const NEW_DAYS = 30;
 const justPremiered = (e) => !e.started && e.air_date >= addDays(todayStr(), -NEW_DAYS);
 const isUp = (e) => e.started || justPremiered(e);
 function renderUpNext(_, t) {
-  swr(["/api/up-next", "/api/calendar?days=14"], t, paintUpNext, skeletonGrid("ep"));
+  swr(["/api/up-next", "/api/calendar?days=14"], t, paintUpNext, skelHead("Up next") + skelCards(5, "ep-grid"));
 }
 
 function epCard(e) {
@@ -335,13 +339,13 @@ function paintUpNext(list, soon) {
   const fresh = list.filter((e) => !isUp(e));
   const today = todayStr();
   const upcoming = groupDrops(soon.filter((e) => e.air_date > today || !e.watched)).slice(0, 6);
-  const head = `<header class="page-head"><div class="grow"><div class="eyebrow">${esc(new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}</div><h1>Up next</h1></div></header>`;
+  const head = `<header class="page-head"><div class="grow"><h1>Up next</h1></div></header>`;
 
   let body = "";
   if (started.length) {
     body += `<div class="ep-grid" id="upnext-grid">${started.map(epCard).join("")}</div>`;
   } else {
-    body += `<div class="empty"><h3>You're all caught up</h3><p>Nothing aired that you haven't watched. New episodes land here the day they air.</p>
+    body += `<div class="empty"><h3>You're all caught up</h3><p>New episodes appear here the day they air.</p>
       <a class="btn" href="#explore">Find something new</a></div>`;
   }
   if (upcoming.length) {
@@ -442,10 +446,10 @@ function prefetchSoon() {
 
 let calDays = Number(localStorage.getItem("calDays")) || 90;
 function renderCalendar(_, t) {
-  swr([`/api/calendar?days=${calDays}`], t, paintCalendar, `<div class="skel skel-title"></div>${`<div class="skel" style="height:70px;margin-bottom:10px"></div>`.repeat(6)}`);
+  swr([`/api/calendar?days=${calDays}`], t, paintCalendar, skelHead("Calendar") + `<section class="listing-day"><div class="skel" style="height:40px"></div><div class="listing">${skelBlocks(1, 76)}</div></section>`.repeat(6));
 }
 function paintCalendar(entries) {
-  const head = `<header class="page-head"><div class="grow"><div class="eyebrow">Airing for shows you follow</div><h1>Calendar</h1></div>
+  const head = `<header class="page-head"><div class="grow"><h1>Calendar</h1></div>
     <div class="segmented" role="group" aria-label="Range">${[30, 90, 180].map((d) => `<button class="${d === calDays ? "on" : ""}" data-action="cal-range" data-days="${d}">${d} days</button>`).join("")}</div></header>`;
   $("#count-calendar").textContent = entries.filter((e) => e.air_date === todayStr()).length || "";
   if (!entries.length) {
@@ -526,21 +530,20 @@ function paintTidy(lib) {
   const live = new Set(lib.map((s) => s.id));
   for (const id of tidyPicked) if (!live.has(id)) tidyPicked.delete(id);
   view.innerHTML = `
-    <header class="page-head"><div class="grow"><div class="eyebrow"><a href="#shows">My shows</a></div><h1>Tidy up</h1>
-      <p class="lead">Viewing histories list everything you started, even for five minutes, and everyone who watched on your profile.
-        Pick what isn't really yours to follow.</p></div></header>
+    <header class="page-head"><div class="grow">${upLink("shows", "My shows")}<h1>Tidy up</h1>
+      <p class="lead">Pick the shows you don't want to follow.</p></div></header>
     ${tried.length ? `<h2 class="section">Only tried <small>1 or 2 episodes, more than two months ago</small>
-        <button class="link" data-action="tidy-all" data-group="tried">Select all</button><button class="link" data-action="tidy-none" data-group="tried">None</button></h2>
+        <button class="link" data-action="tidy-all" data-group="tried">Select all</button><button class="link" data-action="tidy-none" data-group="tried">Select none</button></h2>
       <div class="ob-grid tidy-grid" data-group="tried">${tried.map(tidyCard).join("")}</div>` : ""}
-    ${kids.length ? `<h2 class="section">Kids and family <small>in case someone else watched on your profile</small>
-        <button class="link" data-action="tidy-all" data-group="kids">Select all</button><button class="link" data-action="tidy-none" data-group="kids">None</button></h2>
+    ${kids.length ? `<h2 class="section">Kids and family
+        <button class="link" data-action="tidy-all" data-group="kids">Select all</button><button class="link" data-action="tidy-none" data-group="kids">Select none</button></h2>
       <div class="ob-grid tidy-grid" data-group="kids">${kids.map(tidyCard).join("")}</div>` : ""}
     ${tried.length || kids.length ? `<div class="ob-bottom">
         <p class="faint" style="max-width:520px;margin:0"><b>Drop</b> moves them to Dropped: off Up next and your lists, history kept.
           <b>Remove</b> deletes them and their history.</p>
         <div class="ob-go"><span id="tidy-count" class="mono faint"></span>
-          <button class="btn" data-action="tidy-apply" data-do="remove">Remove</button>
-          <button class="btn primary" data-action="tidy-apply" data-do="dropped">Drop</button></div>
+          <button class="btn" data-action="tidy-apply" data-do="remove">Remove shows</button>
+          <button class="btn primary" data-action="tidy-apply" data-do="dropped">Drop shows</button></div>
       </div>` : `<div class="empty"><p>Nothing to tidy. Every show you follow is one you've really watched.</p><a class="btn" href="#shows">Back to My shows</a></div>`}`;
   tidyCount();
 }
@@ -607,7 +610,7 @@ function paintShows(lib, arg) {
     all: "Your library is empty. Find shows in Explore.",
   }[filter.key];
   view.innerHTML = `
-    <header class="page-head"><div class="grow"><div class="eyebrow">${plural(lib.length, "show")} in your library</div><h1>My shows</h1></div>${unrated(lib).length ? `<a class="btn" href="#rate">Rate your shows</a>` : ""}${sort}</header>
+    <header class="page-head"><div class="grow"><h1>My shows</h1></div>${unrated(lib).length ? `<a class="btn" href="#rate">Rate your shows</a>` : ""}${sort}</header>
     <div class="toolbar"><div class="chips">${chips}</div></div>
     ${(() => { const n = lib.filter(onlyTried).length; return n >= 3 ? `<div class="tidy-note">${ICON.check}<span><b>${plural(n, "show")}</b> you only tried an episode or two of, a while ago.</span><a class="btn sm" href="#shows/tidy">Tidy up</a></div>` : ""; })()}
     ${shows.length ? `<div class="grid">${shows.map(libraryCard).join("")}</div>` : `<div class="empty"><p>${esc(empty)}</p>${filter.key === "favorites" ? "" : `<a class="btn" href="#explore">Explore</a>`}</div>`}
@@ -639,7 +642,7 @@ function libraryCard(s) {
     : `<button class="btn sm primary" data-action="set-status" data-status="following" data-id="${s.id}">${ICON.plus}Follow</button>`;
   return `<div class="poster" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">
     ${img(s.poster, s.name, { name: s.name }).replace(/<\/div>$/, `${s.list_status !== "interested" && s.aired ? `<div class="progress"><i style="width:${(s.progress * 100).toFixed(1)}%"></i></div>` : ""}${badge}<div class="hover-actions">${quick}</div></div>`)}
-    <div class="name">${s.rating === 4 ? `<span class="fav" role="img" aria-label="All-time favorite" title="All-time favorite">★</span> ` : ""}${esc(s.name)}</div><div class="sub ${accent ? "accent" : ""}">${esc(sub)}</div></div>`;
+    <div class="name">${s.rating === 4 ? `<span class="fav" role="img" aria-label="All-time favorite" title="All-time favorite">${ICON.star}</span> ` : ""}${esc(s.name)}</div><div class="sub ${accent ? "accent" : ""}">${esc(sub)}</div></div>`;
 }
 // ---- custom dropdown (replaces native <select>) ---------------------------------
 // Fires a bubbling "change" on the root with .value set, so [data-change] handlers work as before.
@@ -748,14 +751,14 @@ actions["set-status"] = async (btn) => {
 
 let recBuffer = [];
 function renderExplore(_, t) {
-  const skel = `<div class="grid">${`<div class="skel" style="aspect-ratio:2/3"></div>`.repeat(6)}</div>`;
+  const skel = skelCards(6);
   swr(["/api/explore"], t, (data) => {
     view.innerHTML = `
-      <header class="page-head"><div class="grow"><div class="eyebrow">Find your next show</div><h1>Explore</h1></div></header>
+      <header class="page-head"><div class="grow"><h1>Explore</h1></div></header>
       ${data.weekly
-        ? `<h2 class="section">Recommended for you <small>new and coming soon</small></h2><div id="soon-recs" class="lead">${skel}</div>
-           <div id="older"><h2 class="section">Older shows you may have missed <small>a few each week</small></h2><div id="recs">${skel}</div></div>`
-        : `<h2 class="section">Recommended for you <small>from what you've watched</small></h2><div id="recs">${skel}</div><div id="soon-recs"></div>`}
+        ? `<h2 class="section">Recommended for you</h2><div id="soon-recs" class="lead">${skel}</div>
+           <div id="older" hidden><h2 class="section">Older shows you may have missed</h2><div id="recs">${skel}</div></div>`
+        : `<h2 class="section">Recommended for you</h2><div id="recs">${skel}</div><div id="soon-recs"></div>`}
       ${shelf("Trending this week", data.trending)}
       ${shelf("Popular right now", data.popular)}
       ${shelf("Highest rated", data.top_rated)}`;
@@ -780,17 +783,17 @@ function clearCopies(card) {
     if (c !== card && !c.classList.contains("leaving") && (c.dataset.show === String(id) || isPassed(Number(c.dataset.show), c.querySelector(".name")?.textContent))) replaceRecCard(c);
   });
 }
-function shelf(title, list, note = "") {
+function shelf(title, list) {
   list = fresh(list);
   if (!list.length) return "";
-  return `<h2 class="section">${esc(title)}${note ? ` <small>${esc(note)}</small>` : ""}</h2><div class="shelf">${list.map((s) => discoverCard(s, { dismiss: true })).join("")}</div>`;
+  return `<h2 class="section">${esc(title)}</h2><div class="shelf">${list.map((s) => discoverCard(s, { dismiss: true })).join("")}</div>`;
 }
 const isUnaired = (s) => s.first_air_date > todayStr();
 // "Out Jan 21", with the year once the day alone could be misread
 const outDate = (d) => `Out ${parseDay(d).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d > addDays(todayStr(), 300) ? { year: "numeric" } : {}) })}`;
 function discoverCard(s, { dismiss = false } = {}) {
   const year = s.first_air_date ? s.first_air_date.slice(0, 4) : "";
-  const rating = s.vote_average ? `★ ${s.vote_average.toFixed(1)}` : "";
+  const rating = s.vote_average ? `${ICON.star}${s.vote_average.toFixed(1)}` : "";
   const statusBadge = s.list_status ? `<span class="badge">${esc({ following: "Following", archived: "Archived", interested: "Interested", dropped: "Dropped" }[s.list_status])}</span>` : isUnaired(s) ? `<span class="badge hot">${esc(outDate(s.first_air_date))}</span>` : "";
   const unaired = isUnaired(s);
   const acts = s.list_status ? "" : `<div class="hover-actions">
@@ -802,7 +805,7 @@ function discoverCard(s, { dismiss = false } = {}) {
     ${img(s.poster, s.name, { name: s.name }).replace(/<\/div>$/, `${statusBadge}${x}${acts}</div>`)}
     <div class="name">${esc(s.name)}</div>
     ${unaired ? "" : s.is_new ? `<div class="sub">Premiered ${esc(fmt.rel(s.first_air_date))}</div>` : ""}
-    ${s.because ? `<div class="because">Because you watched ${esc(s.because)}</div>` : s.because_label ? `<div class="because">${esc(s.because_label)}</div>` : unaired || s.is_new ? "" : `<div class="sub">${esc([year, rating].filter(Boolean).join(" · "))}</div>`}
+    ${s.because ? `<div class="because">Because you watched ${esc(s.because)}</div>` : s.because_label ? `<div class="because">${esc(s.because_label)}</div>` : unaired || s.is_new ? "" : `<div class="sub">${[esc(year), rating].filter(Boolean).join(" · ")}</div>`}
   </div>`;
 }
 // Not out yet, but looks like your taste. Following one puts it in the Calendar, then in Up next when it premieres
@@ -810,7 +813,7 @@ async function loadSoon(t) {
   const paint = (list) => {
     const box = $("#soon-recs");
     if (!box) return;
-    if (!box.classList.contains("lead")) return void (box.innerHTML = shelf("New and coming soon", list, "picked for you"));
+    if (!box.classList.contains("lead")) return void (box.innerHTML = shelf("New and coming soon", list));
     list = fresh(list);
     const coming = list.filter(isUnaired).sort((a, b) => a.first_air_date.localeCompare(b.first_air_date));
     const group = (title, shows) => (shows.length ? `<h3 class="group">${title}</h3><div class="grid">${shows.map((s) => discoverCard(s, { dismiss: true })).join("")}</div>` : "");
@@ -942,7 +945,7 @@ searchInput.addEventListener("keydown", (e) => {
 async function renderSearch(q, t) {
   if (searchInput.value.trim() !== q) searchInput.value = q;
   const url = `/api/search?q=${encodeURIComponent(q)}`;
-  const head = `<header class="page-head"><div class="grow"><div class="eyebrow">Search</div><h1>“${esc(q)}”</h1></div></header>`;
+  const head = `<header class="page-head"><div class="grow"><h1>“${esc(q)}”</h1></div></header>`;
   const local = (cached("/api/library") || []).filter((s) => s.name.toLowerCase().includes(q.toLowerCase())).slice(0, 12);
   const paint = (results) => {
     const libIds = new Set(local.map((s) => s.id));
@@ -951,7 +954,7 @@ async function renderSearch(q, t) {
       (local.length ? `<h2 class="section">In your library</h2><div class="grid">${local.map(libraryCard).join("")}</div>` : "") +
       (results ? (rest.length ? `<h2 class="section">On TMDB</h2><div class="grid">${rest.map((s) => discoverCard(s)).join("")}</div>`
         : !local.length ? `<div class="empty"><h3>No shows match “${esc(q)}”</h3><p>Check the spelling or try the original title.</p></div>` : "")
-        : `<h2 class="section">On TMDB</h2><div class="grid">${`<div class="skel" style="aspect-ratio:2/3"></div>`.repeat(6)}</div>`);
+        : `<h2 class="section">On TMDB</h2>${skelCards(6)}`);
   };
   const have = cached(url);
   paint(have || null);
@@ -985,7 +988,6 @@ function paintShow() {
     s.status,
     (s.networks || [])[0],
     s.runtime ? fmt.runtime(s.runtime) : "",
-    s.vote_average ? `★ ${Number(s.vote_average).toFixed(1)}` : "",
     regular.length ? plural(regular.length, "season") : "",
   ].filter(Boolean);
 
@@ -1011,7 +1013,7 @@ function paintShow() {
         ${img(s.poster, s.name, { name: s.name, cls: "poster-lg" })}
         <div>
           <h1>${esc(s.name)}</h1>
-          <div class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</div>
+          <div class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}${s.vote_average ? `<span>${ICON.star}${Number(s.vote_average).toFixed(1)}</span>` : ""}</div>
           <div class="actions">${statusCtl}</div>
           ${rateCtl}
         </div>
@@ -1074,12 +1076,12 @@ function paintSide() {
       <h3>Progress</h3>
       <div class="nums"><b>${pct}%</b><span class="dim">${p.watched} of ${p.aired} aired</span></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <div class="faint mono" style="font-size:11.5px">${p.left ? `${plural(p.left, "episode")} left${p.leftMin ? ` · ~${hours ? `${hours}h ` : ""}${mins}m` : ""}` : p.aired ? "All caught up" : "Nothing has aired yet"}</div>
+      <div class="faint mono" style="font-size:11px">${p.left ? `${plural(p.left, "episode")} left${p.leftMin ? ` · ~${hours ? `${hours}h ` : ""}${mins}m` : ""}` : p.aired ? "All caught up" : "Nothing has aired yet"}</div>
     </div>
     ${nu ? `<div class="side-card"><h3>Up next</h3><div class="next-up"><div class="grow">${code(nu.s, nu.e.episode_number)}<div class="t">${esc(nu.e.name || "TBA")}</div></div>
       <button class="check" data-action="ep-toggle" data-s="${nu.s}" data-e="${nu.e.episode_number}" title="Mark watched" aria-label="Mark next episode watched">${ICON.check}</button></div></div>` : ""}
     ${soon ? `<div class="side-card"><h3>Next airing</h3><div class="next-up"><div class="grow">${code(soon.s, soon.e.episode_number)}<div class="t">${esc(soon.e.name || "TBA")}</div>
-      <div class="faint mono" style="font-size:11.5px;margin-top:4px">${esc(fmt.long(soon.e.air_date))} · ${esc(fmt.rel(soon.e.air_date))}</div></div></div></div>` : ""}
+      <div class="faint mono" style="font-size:11px;margin-top:4px">${esc(fmt.long(soon.e.air_date))} · ${esc(fmt.rel(soon.e.air_date))}</div></div></div></div>` : ""}
     ${providers}`;
 }
 
@@ -1101,7 +1103,7 @@ function paintEpisodes() {
   const aired = season.episodes.filter(isAired);
   const w = aired.filter((e) => e.watched_at).length;
   const all = aired.length > 0 && w === aired.length;
-  $("#season-head").innerHTML = `<div class="grow"><span class="mono faint" style="font-size:12px">${aired.length ? `${w} / ${aired.length} watched` : "Not aired yet"}${season.episodes.length > aired.length ? ` · ${season.episodes.length - aired.length} upcoming` : ""}</span></div>
+  $("#season-head").innerHTML = `<div class="grow"><span class="mono faint" style="font-size:11px">${aired.length ? `${w} / ${aired.length} watched` : "Not aired yet"}${season.episodes.length > aired.length ? ` · ${season.episodes.length - aired.length} upcoming` : ""}</span></div>
     ${aired.length ? `<button class="btn sm ${all ? "" : "primary"}" data-action="season-toggle" data-all="${all}">${all ? "Unmark season" : `${ICON.check}Mark season watched`}</button>` : ""}`;
   $("#episodes").innerHTML = season.episodes.length ? season.episodes.map((e) => epRow(season.season_number, e)).join("") : `<div class="empty"><p>No episodes listed yet.</p></div>`;
 }
@@ -1317,7 +1319,7 @@ function paintStats(st, lib, history) {
     (groups.get(d) || groups.set(d, []).get(d)).push(h);
   }
   view.innerHTML = `
-    <header class="page-head"><div class="grow"><div class="eyebrow">Since you started tracking</div><h1>Stats</h1></div><a class="btn" href="#year">Your year in review</a></header>
+    <header class="page-head"><div class="grow"><h1>Stats</h1></div><a class="btn" href="#year">Your year in review</a></header>
     <div class="stat-row">
       <div class="stat"><b>${fmt.n(st.episodes)}</b><span>Episodes watched</span></div>
       <div class="stat"><b>${days}<small>d</small> ${hours}<small>h</small></b><span>Time watching</span></div>
@@ -1328,7 +1330,7 @@ function paintStats(st, lib, history) {
       <div class="side-card"><h3>Episodes per month</h3>
         <div class="chart">${st.months.map((m) => `<div class="col ${m.n === maxM && m.n ? "max" : ""}" title="${m.n} episodes"><em>${m.n || ""}</em><i style="height:${(m.n / maxM) * 100}%"></i><span>${parseDay(m.month + "-15").toLocaleDateString(undefined, { month: "narrow" })}</span></div>`).join("")}</div>
       </div>
-      <div class="side-card"><h3>By weekday · last 12 months</h3>
+      <div class="side-card"><h3>Episodes by weekday, last 12 months</h3>
         <div class="chart">${st.weekday.map((n, i) => `<div class="col ${n === maxW && n ? "max" : ""}" title="${n} episodes"><em>${n || ""}</em><i style="height:${(n / maxW) * 100}%"></i><span>${dows[i].slice(0, 2)}</span></div>`).join("")}</div>
       </div>
     </div>
@@ -1339,11 +1341,11 @@ function paintStats(st, lib, history) {
           <span class="n">${s.episodes} eps · ${Math.round(s.minutes / 60)}h</span></div>`).join("")}</div></div>
       <div class="side-card"><h3>Top genres</h3><div class="genres" style="margin:0">${st.top_genres.map((g) => `<span class="tag">${esc(g.name)} · ${fmt.n(g.n)}</span>`).join("")}</div></div>
     </div>
-    <h2 class="section">History <small>recently watched</small></h2>
+    <h2 class="section">History</h2>
     <div class="history">${[...groups.entries()].map(([d, list]) => `<div class="history-day">${esc(fmt.rel(d) === fmt.day(d) ? fmt.long(d) : `${fmt.rel(d)} · ${fmt.day(d)}`)}</div>${list.map((h) => `
-      <div class="history-row">
-        <div data-go="#show/${h.show_id}" data-show="${h.show_id}">${img(h.poster, "", { w: 30, h: 45 })}</div>
-        <div style="min-width:0"><div class="t" data-go="#show/${h.show_id}">${esc(h.show_name)}</div><div class="s">${code(h.season_number, h.episode_number)} ${esc(h.name || "")}</div></div>
+      <div class="history-row" data-go="#show/${h.show_id}" data-show="${h.show_id}" tabindex="0">
+        ${img(h.poster, "", { w: 30, h: 45 })}
+        <div style="min-width:0"><div class="t">${esc(h.show_name)}</div><div class="s">${code(h.season_number, h.episode_number)} ${esc(h.name || "")}</div></div>
         <time>${esc(parseUtc(h.watched_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))}</time>
         <button class="btn ghost sm" data-action="history-unwatch" data-id="${h.show_id}" data-s="${h.season_number}" data-e="${h.episode_number}" title="Unmark watched">${ICON.x}</button>
       </div>`).join("")}`).join("") || `<div class="empty"><p>Nothing watched yet.</p></div>`}</div>`;
@@ -1369,13 +1371,13 @@ const yearLabels = {
   day: (d) => parseDay(d).toLocaleDateString(undefined, { month: "long", day: "numeric" }),
 };
 function renderYear(arg, t) {
-  swr([/^\d{4}$/.test(arg) ? `/api/year?y=${arg}` : "/api/year"], t, paintYear, `<div class="skel skel-title"></div>`);
+  swr([/^\d{4}$/.test(arg) ? `/api/year?y=${arg}` : "/api/year"], t, paintYear, `<div class="year"><div class="skel" style="aspect-ratio:4/5"></div><div>${skelBlocks(5, 45)}</div></div>`);
 }
 async function paintYear(d) {
   const L = yearLabels;
   const years = [...new Set([d.year, ...d.years])].sort((a, b) => b - a);
   const pick = years.length > 1 ? dropdown("year", years.map((y) => [String(y), String(y)]), String(d.year), { label: "Year" }) : "";
-  const head = `<header class="page-head"><div class="grow"><div class="eyebrow"><a href="#stats">Stats</a> / Year in review</div><h1>Your ${d.year} in TV</h1></div>${pick}${d.episodes ? `<button class="btn primary" data-action="year-save" disabled>Save as image</button>` : ""}</header>`;
+  const head = `<header class="page-head"><div class="grow">${upLink("stats", "Stats")}<h1>Your ${d.year} in TV</h1></div>${pick}${d.episodes ? `<button class="btn primary" data-action="year-save" disabled>Save as image</button>` : ""}</header>`;
   const note = d.not_counted ? `<p class="year-note">${plural(d.not_counted, "episode")} from ${d.year} ${d.not_counted === 1 ? "isn't" : "aren't"} counted. ${d.not_counted === 1 ? "It was" : "They were"} imported or checked off in bulk, so the app can't tell when you watched them.</p>` : "";
   if (!d.episodes) {
     view.innerHTML = head + `<div class="empty"><h3>Nothing to look back on yet</h3><p>Check off episodes as you watch them and your ${d.year} builds up here.</p></div>${note}`;
@@ -1435,7 +1437,7 @@ function renderRate(_, t) {
 }
 function paintRate() {
   const queue = rateQueue(), s = queue[0];
-  const head = `<header class="page-head"><div class="grow"><div class="eyebrow"><a href="#shows">My shows</a> / Rate</div><h1>Rate your shows</h1></div></header>`;
+  const head = `<header class="page-head"><div class="grow">${upLink("shows", "My shows")}<h1>Rate your shows</h1></div></header>`;
   const back = rateDone.length ? `<button class="btn ghost" data-action="rate-back">Back</button>` : "";
   if (!s) {
     const skipped = unrated(cached("/api/library")).length;
@@ -1448,11 +1450,10 @@ function paintRate() {
     <div class="rate-one" data-id="${s.id}">
       ${img(s.poster, "", { name: s.name, cls: "poster-lg" })}
       <div>
-        <div class="eyebrow">${plural(queue.length, "show")} to go</div>
         <h2 aria-live="polite">${esc(s.name)}</h2>
         <p class="rate-sub">${esc([(s.first_air_date || "").slice(0, 4), `${s.watched} of ${plural(s.aired, "episode")} watched`, s.list_status === "dropped" ? "Dropped" : ""].filter(Boolean).join(" · "))}</p>
         <div class="rate-choices">${RATINGS.map(([v, l]) => `<button class="btn lg" data-action="rate-one" data-rating="${v}">${l}<kbd>${v}</kbd></button>`).join("")}</div>
-        <div class="rate-more"><button class="btn ghost" data-action="rate-skip">Skip</button>${back}</div>
+        <div class="rate-more"><button class="btn ghost" data-action="rate-skip">Skip</button>${back}<span class="faint">${plural(queue.length, "show")} to go</span></div>
       </div>
     </div>`;
 }
@@ -1488,7 +1489,7 @@ document.addEventListener("keydown", (e) => {
 // ------------------------------------------------------------------ SETTINGS
 
 function renderSettings(_, t) {
-  swr(["/api/settings", "/api/dismissed"], t, paintSettings, `<div class="skel skel-title"></div>`);
+  swr(["/api/settings", "/api/dismissed"], t, paintSettings, skelHead("Settings") + `<div class="settings">${skelBlocks(6, 120)}</div>`);
 }
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
 const regionName = (r) => { try { return regionNames.of(r); } catch { return r; } };
@@ -1496,10 +1497,10 @@ const REGIONS = ["US", "CA", "GB", "IE", "FR", "DE", "ES", "IT", "NL", "BE", "CH
 function paintSettings(st, dismissed) {
   const sync = st.sync;
   view.innerHTML = `
-    <header class="page-head"><div class="grow"><div class="eyebrow">TV Tracker ${esc(st.version)}</div><h1>Settings</h1></div></header>
+    <header class="page-head"><div class="grow"><h1>Settings</h1></div></header>
     <div class="settings">
       <section class="setting ${st.has_key ? "" : "welcome"}">
-        <h3>${st.has_key ? "TMDB API key" : "Welcome — connect TMDB"}</h3>
+        <h3>${st.has_key ? "TMDB API key" : "Connect TMDB"}</h3>
         <p>${st.has_key ? `Using key ending in <span class="mono">${esc(st.key_hint.slice(-4))}</span>. Paste a new one to replace it.`
           : `Show, episode and air-date data comes from TMDB. Create a free key at themoviedb.org → Settings → API, then paste the “API Key” (v3) here.`}</p>
         <form class="row" data-form="key">
@@ -1510,18 +1511,18 @@ function paintSettings(st, dismissed) {
       </section>
       <section class="setting">
         <h3>Library sync</h3>
-        <p>Episode lists and air dates refresh in the background every hour. Ended shows are checked weekly.</p>
+        <p>Episodes and air dates refresh every hour.</p>
         <div class="row">
-          <span class="mono faint" style="flex:1;font-size:12px" id="settings-sync">${esc(syncLabel(sync))}</span>
-          <button class="btn" data-action="sync-now" ${sync.running ? "disabled" : ""}>Refresh everything</button>
+          <span class="mono faint" style="flex:1;font-size:11px" id="settings-sync">${esc(syncLabel(sync))}</span>
+          <button class="btn" data-action="sync-now" ${sync.running ? "disabled" : ""}>Refresh shows</button>
         </div>
       </section>
       <section class="setting">
-        <div class="row" style="align-items:center"><div style="flex:1"><h3>Region</h3><p style="margin:0">Which streaming services “Where to watch” lists.</p></div>
+        <div class="row" style="align-items:center"><div style="flex:1"><h3>Region</h3><p style="margin:0">Sets the streaming services in “Where to watch”.</p></div>
           ${dropdown("region", REGIONS.map((r) => [r, regionName(r)]).sort((a, b) => a[1].localeCompare(b[1])), st.region, { label: "Region" })}</div>
       </section>
       <section class="setting">
-        <div class="row" style="align-items:flex-start"><div style="flex:1"><h3>Airing-today notification</h3><p style="margin:0">Once a day when you open TV Tracker, list what's airing for shows you follow.</p></div>
+        <div class="row" style="align-items:flex-start"><div style="flex:1"><h3>Airing-today notification</h3><p style="margin:0">Once a day, lists the episodes airing for shows you follow.</p></div>
           <label class="toggle"><input type="checkbox" data-change="notify" ${st.notify ? "checked" : ""} aria-label="Airing-today notification"><i></i></label></div>
       </section>
       <section class="setting" id="plex-setting">${plexSetting(st.plex)}</section>
@@ -1536,7 +1537,7 @@ function paintSettings(st, dismissed) {
       </section>
       <section class="setting">
         <h3>Backup</h3>
-        <p>Export your shows, watch history and hidden recommendations as JSON. Importing merges into your current library.</p>
+        <p>Importing a backup adds to your library. It replaces nothing.</p>
         <div class="row">
           <a class="btn" href="/api/backup" download>Export backup</a>
           <label class="btn ghost" style="cursor:pointer">Import backup…<input type="file" accept="application/json,.json" data-change="restore" hidden></label>
@@ -1544,19 +1545,18 @@ function paintSettings(st, dismissed) {
       </section>
       <section class="setting">
         <h3>Hidden recommendations</h3>
-        <p>${dismissed.length ? `${plural(dismissed.length, "show")} you marked “not interested”. If you passed on one because you'd already watched it, click “Seen it”. That teaches recommendations you liked it.` : "Shows you hide from recommendations appear here."}</p>
+        <p>${dismissed.length ? `${plural(dismissed.length, "show")} hidden. Already watched one? “Seen it” counts it as a show you like.` : "Shows you hide from recommendations appear here."}</p>
         ${dismissed.length ? `<div class="mini-list">${dismissed.map((d) => `<div class="mini-row">${img(d.poster, "", { w: 26, h: 39 })}<span>${esc(d.name || "Unknown show")}</span>
           <button class="btn sm ghost" data-action="seen" data-id="${d.id}" title="Already watched it: counts as a show you like">Seen it</button>
           <button class="btn sm" data-action="undismiss" data-id="${d.id}">Restore</button></div>`).join("")}</div>` : ""}
       </section>
       <section class="setting">
         <h3>Feedback</h3>
-        <p>Something broken, or missing? Tell me on GitHub (a free account is needed). Bug reports come with your version
-          and OS filled in, nothing else.</p>
+        <p>Opens GitHub (free account needed). Bug reports include your version and OS, nothing else.</p>
         <div class="row">
           <a class="btn" href="${feedbackLinks(st.version).bug}" target="_blank" rel="noopener">Report a bug</a>
           <a class="btn" href="${feedbackLinks(st.version).idea}" target="_blank" rel="noopener">Suggest a feature</a>
-          <a class="btn ghost" href="${feedbackLinks(st.version).waitlist}" target="_blank" rel="noopener">Want a phone app? Vote here</a>
+          <a class="btn ghost" href="${feedbackLinks(st.version).waitlist}" target="_blank" rel="noopener">Vote for a phone app</a>
         </div>
       </section>
       <section class="setting">
@@ -1576,10 +1576,10 @@ function plexSetting(p) {
     const line = p.running ? "Syncing…" : p.error ? `Last sync failed: ${p.error}`
       : p.last_sync ? `Last synced ${fmt.ago(p.last_sync)}${r ? ` · ${plural(r.episodes_marked, "episode")} marked${r.added ? `, ${plural(r.added, "show")} added` : ""}` : ""}`
       : "First sync starting…";
-    return head(`<span class="pill ${p.error ? "warn" : "ok"}">${p.error ? "Needs attention" : "Connected"}</span>`) + `
+    return head(p.error ? `<span class="pill">Needs attention</span>` : "") + `
       <div class="row" style="margin-top:12px"><span style="flex:1;font-size:13px"><b>${esc(p.server || "Plex")}</b>
         <span class="faint"> · ${esc(line)}</span></span>
-        <button class="btn" data-action="plex-sync" ${p.running ? "disabled" : ""}>Sync now</button>
+        <button class="btn" data-action="plex-sync" ${p.running ? "disabled" : ""}>Sync Plex</button>
         <button class="btn ghost" data-action="plex-disconnect">Disconnect</button></div>`;
   }
   if (plexFlow?.state === "waiting") return head("") + `
@@ -1595,9 +1595,9 @@ function plexSetting(p) {
       <form class="row" data-form="plex" style="margin-top:10px;flex-wrap:wrap">
         <input class="input" name="url" placeholder="http://192.168.1.20:32400" autocomplete="off" spellcheck="false" required style="flex:1;min-width:220px">
         <input class="input" name="token" type="password" placeholder="X-Plex-Token" autocomplete="off" spellcheck="false" required style="flex:1;min-width:180px">
-        <button class="btn" type="submit">Connect</button>
+        <button class="btn" type="submit">Connect Plex</button>
       </form>
-      <p class="faint" style="font-size:12px;margin-top:8px">Find the token in Plex Web: open any episode → ⋯ → Get Info → View XML; it's the <span class="mono">X-Plex-Token</span> at the end of the address.</p>
+      <p class="faint" style="font-size:11px;margin-top:8px">Find the token in Plex Web: open any episode → ⋯ → Get Info → View XML; it's the <span class="mono">X-Plex-Token</span> at the end of the address.</p>
     </details>`;
 }
 function repaintPlex(p) {
@@ -1662,10 +1662,10 @@ function jellyfinSetting(p) {
     const line = p.running ? "Syncing…" : p.error ? `Last sync failed: ${p.error}`
       : p.last_sync ? `Last synced ${fmt.ago(p.last_sync)}${r ? ` · ${plural(r.episodes_marked, "episode")} marked${r.added ? `, ${plural(r.added, "show")} added` : ""}` : ""}`
       : "First sync starting…";
-    return head(`<span class="pill ${p.error ? "warn" : "ok"}">${p.error ? "Needs attention" : "Connected"}</span>`) + `
+    return head(p.error ? `<span class="pill">Needs attention</span>` : "") + `
       <div class="row" style="margin-top:12px"><span style="flex:1;font-size:13px"><b>${esc(p.server || "Jellyfin")}</b>${p.user ? ` <span class="faint">as ${esc(p.user)}</span>` : ""}
         <span class="faint"> · ${esc(line)}</span></span>
-        <button class="btn" data-action="jellyfin-sync" ${p.running ? "disabled" : ""}>Sync now</button>
+        <button class="btn" data-action="jellyfin-sync" ${p.running ? "disabled" : ""}>Sync Jellyfin</button>
         <button class="btn ghost" data-action="jellyfin-disconnect">Disconnect</button></div>`;
   }
   return head("") + `
@@ -1673,9 +1673,9 @@ function jellyfinSetting(p) {
       <input class="input" name="url" placeholder="http://192.168.1.20:8096" autocomplete="off" spellcheck="false" required style="flex:2;min-width:220px">
       <input class="input" name="username" placeholder="Username" autocomplete="off" spellcheck="false" required style="flex:1;min-width:120px">
       <input class="input" name="password" type="password" placeholder="Password" autocomplete="off" style="flex:1;min-width:120px">
-      <button class="btn primary" type="submit">Connect</button>
+      <button class="btn primary" type="submit">Connect Jellyfin</button>
     </form>
-    <p class="faint" style="font-size:12px;margin-top:8px">Your password goes only to your Jellyfin server, once. TV Tracker keeps the sign-in token it gets back, and Disconnect signs it out.</p>`;
+    <p class="faint" style="font-size:11px;margin-top:8px">Your password goes only to your Jellyfin server, once. TV Tracker keeps the sign-in token it gets back, and Disconnect signs it out.</p>`;
 }
 function repaintJellyfin(p) {
   const el = $("#jellyfin-setting");
@@ -1854,12 +1854,9 @@ function obRail(step) {
 const testCard = `<div class="ob-tv" aria-hidden="true">
   <svg viewBox="0 0 400 420" role="presentation">
     <defs>
-      <radialGradient id="tv-halo" cx="50%" cy="52%" r="50%"><stop offset="0" stop-color="#ffb547" stop-opacity=".42"/><stop offset=".55" stop-color="#ffb547" stop-opacity=".1"/><stop offset="1" stop-color="#ffb547" stop-opacity="0"/></radialGradient>
-      <radialGradient id="tv-glow" cx="50%" cy="46%" r="72%"><stop offset="0" stop-color="#fff4dc"/><stop offset=".38" stop-color="#ffd896"/><stop offset=".74" stop-color="#ffb547"/><stop offset="1" stop-color="#e98a2f"/></radialGradient>
       <pattern id="tv-scan" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1.4" fill="#7a3d0a" opacity=".07"/></pattern>
       <clipPath id="tv-glass"><rect x="90" y="128" width="220" height="190" rx="32"/></clipPath>
     </defs>
-    <ellipse class="ob-tv-halo" cx="200" cy="225" rx="210" ry="190" fill="url(#tv-halo)"/>
     <ellipse cx="200" cy="408" rx="120" ry="7" fill="#05060c" opacity=".55"/>
     <g fill="none" stroke="#ece7dc" stroke-linecap="round">
       <path d="M200 90 156 22M200 90 244 22" stroke-width="5"/>
@@ -1872,7 +1869,7 @@ const testCard = `<div class="ob-tv" aria-hidden="true">
     <rect x="72" y="100" width="256" height="34" rx="17" fill="#fff" opacity=".18"/>
     <rect x="80" y="118" width="240" height="210" rx="40" fill="#3b2716"/>
     <g clip-path="url(#tv-glass)">
-      <rect x="90" y="128" width="220" height="190" fill="url(#tv-glow)"/>
+      <rect x="90" y="128" width="220" height="190" fill="#ffb547"/>
       <rect x="90" y="128" width="220" height="190" fill="url(#tv-scan)"/>
       <path d="M90 128h140c-58 20-104 66-140 130z" fill="#fff" opacity=".16"/>
       <rect class="ob-tv-off" x="90" y="128" width="220" height="190" fill="#1a120b"/>
@@ -1892,14 +1889,12 @@ function renderWelcome(step) {
   view.innerHTML = `<div class="ob">${obRail("")}
     <section class="ob-hero">
       <div class="ob-copy">
-        <div class="eyebrow">TV Tracker</div>
-        <h1>Every show you watch, <em>in one place.</em></h1>
-        <p class="ob-lead">Check off episodes, see what's on tonight, and get recommendations that learn your taste. No account and no cloud: your library lives on this computer.</p>
+        <h1>Track the shows you watch</h1>
+        <p class="ob-lead">Check off episodes, see what airs next, and get recommendations. No account: your library stays on this computer.</p>
         <div class="ob-actions">
           <a class="btn primary lg" href="#welcome/tmdb">Get started</a>
           <label class="btn ghost lg">Restore a backup…<input type="file" accept=".json,application/json" data-change="restore" hidden></label>
         </div>
-        <p class="ob-fine">Setup takes about three minutes.</p>
       </div>
       ${testCard}
     </section></div>`;
@@ -1926,7 +1921,7 @@ function paintObTmdb() {
             <p>Either the <span class="mono">API Key</span> or the longer <span class="mono">API Read Access Token</span> works.</p>
             <form class="ob-key">
               <input class="input mono" id="ob-key" placeholder="Paste your key" autocomplete="off" spellcheck="false" aria-label="TMDB API key" ${st?.has_key ? `value="${esc(st.key_hint)}"` : ""}>
-              <button class="btn primary" type="submit">Connect</button>
+              <button class="btn primary" type="submit">Save key</button>
             </form>
             <p class="ob-status" id="ob-status" role="status">${st?.has_key ? `<span class="ok">${ICON.check} Connected.</span> <a href="#welcome/shows">Continue</a>` : ""}</p></div></li>
         </ol>
@@ -1985,13 +1980,12 @@ function paintObShows() {
   view.innerHTML = `<div class="ob ob-wide">${obRail("shows")}
     <header class="ob-shows-head">
       <div><h1>What are you watching?</h1>
-        <p class="ob-lead">Pick a few shows to follow. You can mark exactly where you are from each show's page later.</p></div>
+        <p class="ob-lead">Pick a few shows to follow.</p></div>
       <label class="search ob-search"><input type="search" id="ob-q" placeholder="Search for a show" autocomplete="off" spellcheck="false" aria-label="Search for a show"></label>
     </header>
-    <div id="ob-grid" class="ob-grid">${`<div class="skel" style="aspect-ratio:2/3"></div>`.repeat(12)}</div>
+    <div id="ob-grid" class="ob-grid">${skelCard.repeat(12)}</div>
     <div class="ob-bottom">
       <div class="ob-imports">
-        <span class="faint">Coming from somewhere else?</span>
         <label class="btn sm ghost">Import a list or Netflix history…<input type="file" accept=".csv,.json,text/csv,application/json" data-change="ob-import" hidden></label>
         <label class="btn sm ghost">Restore a backup…<input type="file" accept=".json,application/json" data-change="restore" hidden></label>
       </div>
@@ -2057,7 +2051,7 @@ function paintObDone() {
   view.innerHTML = `<div class="ob">${obRail("done")}
     <section class="ob-hero ob-done">
       <div class="ob-copy">
-        <h1>You're all set.</h1>
+        <h1>Setup complete</h1>
         <p class="ob-lead">${names.length ? `Following ${esc(names.slice(0, 3).join(", "))}${names.length > 3 ? ` and ${names.length - 3} more` : ""}. Episodes and air dates are syncing in the background.` : "Find shows any time with search or Explore."}</p>
         <ul class="ob-tips">
           <li><kbd>⌘K</kbd><span>Search any show</span></li>
