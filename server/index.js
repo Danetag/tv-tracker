@@ -65,7 +65,7 @@ const Q = {
     )
     SELECT e.show_id, s.name AS show_name, s.poster_path, s.backdrop_path, s.runtime AS show_runtime,
            MIN(e.season_number * 100000 + e.episode_number) AS k,
-           e.season_number, e.episode_number, e.name, e.overview, e.air_date, e.still_path, e.runtime,
+           e.season_number, e.episode_number, e.name, e.overview, e.air_date, e.runtime,
            COUNT(*) AS remaining, l.last_at, (l.k IS NOT NULL) AS started
     FROM episodes e
     JOIN shows s ON s.id = e.show_id AND s.list_status = 'following'
@@ -170,7 +170,7 @@ function upNextRow(r) {
     show_name: r.show_name,
     poster: tmdb.posterUrl(r.poster_path),
     backdrop: tmdb.backdropUrl(r.backdrop_path),
-    still: tmdb.stillUrl(r.still_path) || (r.backdrop_path ? `https://image.tmdb.org/t/p/w780${r.backdrop_path}` : null),
+    poster_large: tmdb.posterLarge(r.poster_path),
     season_number: r.season_number,
     episode_number: r.episode_number,
     name: r.name,
@@ -383,7 +383,7 @@ route("POST", "/api/shows/:id/status", async ({ params, body }) => {
 route("POST", "/api/shows/:id/rating", ({ params, body }) => {
   const id = num(params.id, "id");
   const rating = body.rating ?? null;
-  if (![null, 1, 2, 3].includes(rating)) throw httpError(400, "Rating must be 1 (not for me), 2 (liked it), 3 (loved it) or null");
+  if (![null, 1, 2, 3, 4].includes(rating)) throw httpError(400, "Rating must be 1 (not for me), 2 (liked it), 3 (loved it), 4 (all-time favorite) or null");
   if (!stmt.getShow.get(id)) throw httpError(404, "Add the show to your library before rating it");
   db.prepare(`UPDATE shows SET rating = ? WHERE id = ?`).run(rating, id);
   bump();
@@ -682,7 +682,7 @@ route("POST", "/api/restore", ({ body }) => {
         stmt.upsertShow.run({ ...s, following: s.list_status === "following" ? 1 : 0, list_status: s.list_status || "following" });
         shows++;
       }
-      if ([1, 2, 3].includes(s.rating)) db.prepare(`UPDATE shows SET rating = ? WHERE id = ? AND rating IS NULL`).run(s.rating, s.id);
+      if ([1, 2, 3, 4].includes(s.rating)) db.prepare(`UPDATE shows SET rating = ? WHERE id = ? AND rating IS NULL`).run(s.rating, s.id);
     }
     for (const w of body.watched || []) watched += stmt.markWatchedAt.run(w).changes;
     for (const d of body.dismissed || []) {

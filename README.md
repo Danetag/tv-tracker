@@ -36,7 +36,7 @@ is a single SQLite file on your computer, and show data comes from [TMDB](https:
 - **Calendar**: upcoming episodes for the shows you follow, laid out like TV listings. Netflix-style season drops are grouped into one line.
 - **My shows**: watching, not started, caught up, completed, interested, archived and dropped, with progress on every poster.
 - **Show pages**: seasons and episodes, mark one, a whole season, or "watched up to here". Where to stream it in your region.
-- **Ratings**: not for me, liked it or loved it. Rate your whole library one poster at a time; it steers your recommendations.
+- **Ratings**: not for me, liked it, loved it or all-time favorite. Rate your whole library one poster at a time; it steers your recommendations.
 - **Year in review**: hours, top shows, busiest month and longest binge, on a picture you can save.
 - **Recommendations that learn**: every show you keep, pass on, drop or mark as seen trains a small taste model (themes, networks, creators, genre, language, era, how well known). Recent watching counts more than old history.
 - **Stats**: episodes, time spent, completed shows, monthly and weekday activity, top genres.

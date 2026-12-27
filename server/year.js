@@ -68,7 +68,7 @@ function yearReview(wanted) {
     binge: [...sittings.values()].filter((b) => b.episodes >= BINGE_MIN).sort((a, b) => b.minutes - a.minutes)[0] || null,
     top_shows: top.slice(0, 5),
     top_genres: [...genres].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name, minutes]) => ({ name, minutes })),
-    loved: top.filter((s) => s.rating === 3).map(({ id, name }) => ({ id, name })),
+    loved: top.filter((s) => s.rating >= 3).sort((a, b) => b.rating - a.rating).map(({ id, name }) => ({ id, name })),
     not_counted: all.filter(inYear).length - list.length,
   };
 }

@@ -118,7 +118,7 @@ async function backfillDismissed() {
 
 // ---- model --------------------------------------------------------------------
 
-const RATED = { 1: 2, 2: 1, 3: 2.5 }; // how much a rating counts (1 against, 2 and 3 for)
+const RATED = { 1: 2, 2: 1, 3: 2.5, 4: 4 }; // how much a rating counts (1 against, the rest for)
 const MIN_PASSES_FOR_BAR = 50, BAR_PERCENTILE = 0.9;
 
 // How much one show says about you, by episodes watched. A pilot is weak evidence either way;

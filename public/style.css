@@ -254,21 +254,22 @@ select.select:focus, input.input:focus { border-color: var(--tally); }
 
 /* ------------------------------------------------------------ up next */
 
-.ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 22px 18px; }
-.ep-card { position: relative; cursor: pointer; content-visibility: auto; contain-intrinsic-size: 290px 270px; }
-.ep-card .ph { aspect-ratio: 16 / 9; border-radius: var(--r); border: 1px solid var(--line); }
-.ep-card .ph::after {
-  content: ""; position: absolute; inset: 0;
-  background: linear-gradient(180deg, rgba(10, 12, 24, 0) 45%, rgba(10, 12, 24, 0.75));
-}
-.ep-card .ph .code { position: absolute; left: 10px; bottom: 10px; z-index: 1; background: rgba(10, 12, 24, 0.82); }
-.ep-card .ph .left { position: absolute; right: 10px; top: 10px; z-index: 1; }
-.ep-card .meta { display: flex; gap: 12px; align-items: flex-start; padding-top: 12px; }
-.ep-card .meta > div { flex: 1; min-width: 0; }
-.ep-card .show { font: 620 17px/1.15 var(--display); letter-spacing: -0.01em; }
-.ep-card .title { color: var(--paper-dim); font-size: 13px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ep-card .sub { font: 11px/1.3 var(--mono); color: var(--paper-faint); margin-top: 6px; letter-spacing: 0.02em; }
-.ep-card:hover .ph { border-color: var(--line-2); }
+.ep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 28px 18px; }
+.ep-card { position: relative; min-width: 0; cursor: pointer; content-visibility: auto; contain-intrinsic-size: 170px 340px; }
+/* posters are 2:3 and shown whole: never cropped, and no episode stills (they spoil) */
+.ep-card .ph { aspect-ratio: 2 / 3; border-radius: var(--r); border: 1px solid var(--line); transition: border-color 0.15s, transform 0.2s var(--ease); }
+.ep-card .check { position: absolute; right: 8px; bottom: 8px; z-index: 1; width: 38px; height: 38px;
+  background: rgba(10, 12, 24, 0.86); border-color: rgba(236, 231, 220, 0.38); color: var(--paper); }
+.ep-card .check:hover { border-color: var(--tally); color: var(--tally); }
+.ep-card .check.on { background: var(--tally); border-color: var(--tally); color: var(--tally-ink); opacity: 1; }
+.ep-card .badge { position: absolute; left: 8px; top: 8px; z-index: 1; font: 500 10px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase;
+  background: var(--tally); color: var(--tally-ink); padding: 5px 6px 4px; border-radius: 4px; }
+.ep-card .show { margin-top: 11px; font: 620 16px/1.15 var(--display); letter-spacing: -0.01em; }
+.ep-card .title { display: flex; align-items: center; gap: 7px; color: var(--paper-dim); font-size: 13px; margin-top: 6px; }
+.ep-card .title .code { flex-shrink: 0; }
+.ep-card .title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ep-card .sub { font: 11px/1.4 var(--mono); color: var(--paper-faint); margin-top: 6px; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ep-card:hover .ph { border-color: var(--line-2); transform: translateY(-2px); }
 .ep-card.leaving { animation: leave 0.28s var(--ease) forwards; }
 @keyframes leave { to { opacity: 0; transform: scale(0.96); } }
 .ep-card.arriving { animation: arrive 0.35s var(--ease); }
@@ -391,6 +392,8 @@ select.select:focus, input.input:focus { border-color: var(--tally); }
 .hero .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .rate { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
 .rate > span { font: 12px/1.4 var(--mono); color: var(--paper-dim); }
+.rate .segmented { flex-wrap: wrap; }
+.rate .segmented button { white-space: nowrap; }
 .back { display: inline-flex; align-items: center; gap: 6px; color: var(--paper-dim); font-size: 13px; position: absolute; top: 40px; left: 44px; z-index: 2; cursor: pointer; background: none; border: 0; padding: 0; }
 .back:hover { color: var(--paper); }
 
@@ -563,6 +566,7 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap:
   .ep-row { grid-template-columns: 34px minmax(0, 1fr); }
   .ep-row .ph { display: none; }
   .ep-row .num { display: none; }
+  .ep-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 24px 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -776,5 +780,7 @@ h2.section .link + .link { margin-left: 10px; }
 .rate-choices { display: grid; gap: 10px; max-width: 320px; }
 .rate-choices .btn { justify-content: space-between; }
 .rate-choices kbd { font: 12px/1 var(--mono); color: var(--paper-faint); }
+.fav-more { margin-top: 40px; }
+.fav { color: var(--tally); }
 .rate-more { display: flex; gap: 8px; margin-top: 16px; }
 @media (max-width: 900px) { .year { grid-template-columns: minmax(0, 460px); } .rate-one { grid-template-columns: 160px minmax(0, 1fr); gap: 24px; } }

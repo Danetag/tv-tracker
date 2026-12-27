@@ -20,7 +20,7 @@ Your shows
 Change things
   add <show> [--status following|interested|archived|dropped]
   status <show> <status>
-  rate <show> not_for_me|liked|loved|clear
+  rate <show> not_for_me|liked|loved|favorite|clear
   watched <show> [S01E01,S01E02] [--season N] [--through S03E04] [--at 2024-05-01]
   unwatched <show> [S01E01,...] [--season N]
   remove <show>

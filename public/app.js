@@ -132,7 +132,7 @@ function patchCache(url, fn) {
 // side effects of fresh data, wherever it was fetched from
 function onData(url, data) {
   if (url === "/api/up-next") {
-    const n = data.filter((e) => e.started).length;
+    const n = data.filter(isUp).length;
     $("#count-up-next").textContent = n || "";
     window.native?.setBadge(n);
   }
@@ -208,7 +208,7 @@ async function swr(urls, myToken, paint, skeleton) {
 }
 
 function skeletonGrid(kind = "poster") {
-  const cell = kind === "ep" ? `<div class="skel" style="aspect-ratio:16/9"></div>` : `<div class="skel" style="aspect-ratio:2/3"></div>`;
+  const cell = `<div class="skel" style="aspect-ratio:2/3"></div>`;
   return `<div class="skel skel-title"></div><div class="${kind === "ep" ? "ep-grid" : "grid"}">${cell.repeat(kind === "ep" ? 6 : 12)}</div>`;
 }
 
@@ -302,36 +302,37 @@ actions.retry = () => route();
 
 // ------------------------------------------------------------------ UP NEXT
 
+// Up next is what you're in the middle of, plus shows you follow that have only just premiered.
+// Older ones you never began wait under "Not started".
+const NEW_DAYS = 30;
+const justPremiered = (e) => !e.started && e.air_date >= addDays(todayStr(), -NEW_DAYS);
+const isUp = (e) => e.started || justPremiered(e);
 function renderUpNext(_, t) {
   swr(["/api/up-next", "/api/calendar?days=14"], t, paintUpNext, skeletonGrid("ep"));
 }
 
 function epCard(e) {
   const sub = [
-    e.air_date ? `aired ${fmt.rel(e.air_date)}` : "",
-    fmt.runtime(e.runtime),
     e.remaining > 1 ? `${e.remaining} left` : "last one",
+    fmt.runtime(e.runtime),
+    e.air_date ? fmt.rel(e.air_date) : "",
   ].filter(Boolean).join(" · ");
   return `
     <article class="ep-card" data-go="#show/${e.show_id}" data-show="${e.show_id}" data-key="${e.show_id}" tabindex="0">
-      <div class="ph">${e.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" decoding="async">` : `<div class="ph-name">${esc(e.show_name)}</div>`}
-        ${code(e.season_number, e.episode_number)}
-      </div>
-      <div class="meta">
-        <div>
-          <div class="show">${esc(e.show_name)}</div>
-          <div class="title">${esc(e.name || "TBA")}</div>
-          <div class="sub">${esc(sub)}</div>
-        </div>
+      <div class="ph">${e.poster_large ? `<img src="${esc(e.poster_large)}" alt="" loading="lazy" decoding="async">` : `<div class="ph-name">${esc(e.show_name)}</div>`}
+        ${justPremiered(e) ? `<span class="badge">New</span>` : ""}
         <button class="check" data-action="upnext-watch" data-show-id="${e.show_id}" data-s="${e.season_number}" data-e="${e.episode_number}"
           title="Mark S${pad(e.season_number)}E${pad(e.episode_number)} watched" aria-label="Mark ${esc(e.show_name)} S${e.season_number} E${e.episode_number} watched">${ICON.check}</button>
       </div>
+      <div class="show">${esc(e.show_name)}</div>
+      <div class="title">${code(e.season_number, e.episode_number)}<span>${esc(e.name || "TBA")}</span></div>
+      <div class="sub" title="Aired ${esc(fmt.rel(e.air_date))}">${esc(sub)}</div>
     </article>`;
 }
 
 function paintUpNext(list, soon) {
-  const started = list.filter((e) => e.started);
-  const fresh = list.filter((e) => !e.started);
+  const started = list.filter(isUp);
+  const fresh = list.filter((e) => !isUp(e));
   const today = todayStr();
   const upcoming = groupDrops(soon.filter((e) => e.air_date > today || !e.watched)).slice(0, 6);
   const head = `<header class="page-head"><div class="grow"><div class="eyebrow">${esc(new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}</div><h1>Up next</h1></div></header>`;
@@ -488,6 +489,7 @@ const FILTERS = [
   { key: "interested", label: "Interested", test: (s) => s.state === "interested" },
   { key: "archived", label: "Archived", test: (s) => s.state === "archived" },
   { key: "dropped", label: "Dropped", test: (s) => s.state === "dropped" },
+  { key: "favorites", label: "Favorites", test: (s) => s.rating === 4 },
   { key: "all", label: "All", test: () => true },
 ];
 const SORTS = {
@@ -589,7 +591,8 @@ function paintShows(lib, arg) {
   const counts = Object.fromEntries(FILTERS.map((f) => [f.key, lib.filter(f.test).length]));
   const filter = FILTERS.find((f) => f.key === arg) || FILTERS.find((f) => counts[f.key]) || FILTERS[0];
   const shows = lib.filter(filter.test).sort(SORTS[showSort].fn);
-  const chips = FILTERS.filter((f) => counts[f.key] || f.key === filter.key).map((f) =>
+  const loved = lib.filter((s) => s.rating === 3).sort(SORTS[showSort].fn);
+  const chips = FILTERS.filter((f) => counts[f.key] || f.key === filter.key || (f.key === "favorites" && loved.length)).map((f) =>
     `<a class="chip ${f.key === filter.key ? "on" : ""}" href="#shows/${f.key}">${f.label} <b>${counts[f.key]}</b></a>`).join("");
   const sort = dropdown("sort", Object.entries(SORTS).map(([k, v]) => [k, v.label]), showSort, { label: "Sort by", prefix: "Sort" });
   const empty = {
@@ -600,14 +603,27 @@ function paintShows(lib, arg) {
     interested: "Use “Interested” on any show to save it for later without following it.",
     archived: "Archive a show to stop tracking it. Your history is kept and still shapes recommendations.",
     dropped: "Shows you gave up on. History is kept, and recommendations steer away from shows like them.",
+    favorites: "No favorites yet. Rate a show “All-time favorite” and it lands here.",
     all: "Your library is empty. Find shows in Explore.",
   }[filter.key];
   view.innerHTML = `
     <header class="page-head"><div class="grow"><div class="eyebrow">${plural(lib.length, "show")} in your library</div><h1>My shows</h1></div>${unrated(lib).length ? `<a class="btn" href="#rate">Rate your shows</a>` : ""}${sort}</header>
     <div class="toolbar"><div class="chips">${chips}</div></div>
     ${(() => { const n = lib.filter(onlyTried).length; return n >= 3 ? `<div class="tidy-note">${ICON.check}<span><b>${plural(n, "show")}</b> you only tried an episode or two of, a while ago.</span><a class="btn sm" href="#shows/tidy">Tidy up</a></div>` : ""; })()}
-    ${shows.length ? `<div class="grid">${shows.map(libraryCard).join("")}</div>` : `<div class="empty"><p>${esc(empty)}</p><a class="btn" href="#explore">Explore</a></div>`}`;
+    ${shows.length ? `<div class="grid">${shows.map(libraryCard).join("")}</div>` : `<div class="empty"><p>${esc(empty)}</p>${filter.key === "favorites" ? "" : `<a class="btn" href="#explore">Explore</a>`}</div>`}
+    ${filter.key === "favorites" && loved.length ? `<h2 class="section fav-more">Shows you loved <small>click one to make it an all-time favorite</small></h2>
+      <div class="ob-grid">${loved.map((s) => `<button class="ob-pick" data-action="fav-pick" data-id="${s.id}">${img(s.poster, "", { name: s.name })}<span class="name">${esc(s.name)}</span></button>`).join("")}</div>` : ""}`;
 }
+actions["fav-pick"] = async (b) => {
+  const id = Number(b.dataset.id), name = $(".name", b).textContent;
+  const repaint = () => { if (current.route === "shows") paintShows(cached("/api/library"), current.arg); };
+  b.disabled = true;
+  try {
+    await saveRating(id, 4);
+    repaint();
+    toast(`${name} is an all-time favorite`, { action: { label: "Undo", fn: () => saveRating(id, 3).then(repaint).catch(fail) } });
+  } catch (e) { b.disabled = false; fail(e); }
+};
 function libraryCard(s) {
   let sub = "", accent = false, badge = "";
   if (s.state === "watching") { sub = `${s.left} left · ${Math.round(s.progress * 100)}%`; }
@@ -623,7 +639,7 @@ function libraryCard(s) {
     : `<button class="btn sm primary" data-action="set-status" data-status="following" data-id="${s.id}">${ICON.plus}Follow</button>`;
   return `<div class="poster" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">
     ${img(s.poster, s.name, { name: s.name }).replace(/<\/div>$/, `${s.list_status !== "interested" && s.aired ? `<div class="progress"><i style="width:${(s.progress * 100).toFixed(1)}%"></i></div>` : ""}${badge}<div class="hover-actions">${quick}</div></div>`)}
-    <div class="name">${esc(s.name)}</div><div class="sub ${accent ? "accent" : ""}">${esc(sub)}</div></div>`;
+    <div class="name">${s.rating === 4 ? `<span class="fav" role="img" aria-label="All-time favorite" title="All-time favorite">★</span> ` : ""}${esc(s.name)}</div><div class="sub ${accent ? "accent" : ""}">${esc(sub)}</div></div>`;
 }
 // ---- custom dropdown (replaces native <select>) ---------------------------------
 // Fires a bubbling "change" on the root with .value set, so [data-change] handlers work as before.
@@ -912,7 +928,7 @@ function renderShow(id, t) {
 const today = () => todayStr();
 const isAired = (ep) => ep.air_date && ep.air_date <= today();
 
-const RATINGS = [[1, "Not for me"], [2, "Liked it"], [3, "Loved it"]];
+const RATINGS = [[1, "Not for me"], [2, "Liked it"], [3, "Loved it"], [4, "All-time favorite"]];
 function paintShow() {
   const s = S.show;
   const regular = s.seasons.filter((x) => x.season_number > 0);
@@ -1421,7 +1437,7 @@ actions["rate-back"] = () => rateMove(async () => {
 });
 document.addEventListener("keydown", (e) => {
   if (current.route !== "rate" || e.repeat || e.metaKey || e.ctrlKey || e.altKey || dialog.open || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
-  const b = { 1: "[data-rating='1']", 2: "[data-rating='2']", 3: "[data-rating='3']", s: "[data-action=rate-skip]", Backspace: "[data-action=rate-back]" }[e.key];
+  const b = { 1: "[data-rating='1']", 2: "[data-rating='2']", 3: "[data-rating='3']", 4: "[data-rating='4']", s: "[data-action=rate-skip]", Backspace: "[data-action=rate-back]" }[e.key];
   if (b) $(`#view ${b}`)?.click();
 });
 
