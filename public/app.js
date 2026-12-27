@@ -748,15 +748,19 @@ actions["set-status"] = async (btn) => {
 
 let recBuffer = [];
 function renderExplore(_, t) {
+  const skel = `<div class="grid">${`<div class="skel" style="aspect-ratio:2/3"></div>`.repeat(6)}</div>`;
   swr(["/api/explore"], t, (data) => {
     view.innerHTML = `
       <header class="page-head"><div class="grow"><div class="eyebrow">Find your next show</div><h1>Explore</h1></div></header>
-      <h2 class="section">Recommended for you <small>from what you've watched</small></h2>
-      <div id="recs"><div class="grid">${`<div class="skel" style="aspect-ratio:2/3"></div>`.repeat(6)}</div></div>
+      ${data.weekly
+        ? `<h2 class="section">Recommended for you <small>new and coming soon</small></h2><div id="soon-recs" class="lead">${skel}</div>
+           <div id="older"><h2 class="section">Older shows you may have missed <small>a few each week</small></h2><div id="recs">${skel}</div></div>`
+        : `<h2 class="section">Recommended for you <small>from what you've watched</small></h2><div id="recs">${skel}</div><div id="soon-recs"></div>`}
       ${shelf("Trending this week", data.trending)}
       ${shelf("Popular right now", data.popular)}
       ${shelf("Highest rated", data.top_rated)}`;
     loadRecs(t);
+    loadSoon(t);
   });
 }
 // Cached Explore data can predate what you did since (follow, pass, remove), so every
@@ -772,39 +776,68 @@ function fresh(list) {
 // A show can be on the page twice (recommended and trending): one answer clears every copy
 function clearCopies(card) {
   const id = Number(card.dataset.show);
-  $$("#recs .poster, .shelf .poster").forEach((c) => {
+  $$("#recs .poster, #soon-recs .poster, .shelf .poster").forEach((c) => {
     if (c !== card && !c.classList.contains("leaving") && (c.dataset.show === String(id) || isPassed(Number(c.dataset.show), c.querySelector(".name")?.textContent))) replaceRecCard(c);
   });
 }
-function shelf(title, list) {
+function shelf(title, list, note = "") {
   list = fresh(list);
   if (!list.length) return "";
-  return `<h2 class="section">${esc(title)}</h2><div class="shelf">${list.map((s) => discoverCard(s, { dismiss: true })).join("")}</div>`;
+  return `<h2 class="section">${esc(title)}${note ? ` <small>${esc(note)}</small>` : ""}</h2><div class="shelf">${list.map((s) => discoverCard(s, { dismiss: true })).join("")}</div>`;
 }
+const isUnaired = (s) => s.first_air_date > todayStr();
+// "Out Jan 21", with the year once the day alone could be misread
+const outDate = (d) => `Out ${parseDay(d).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d > addDays(todayStr(), 300) ? { year: "numeric" } : {}) })}`;
 function discoverCard(s, { dismiss = false } = {}) {
   const year = s.first_air_date ? s.first_air_date.slice(0, 4) : "";
   const rating = s.vote_average ? `★ ${s.vote_average.toFixed(1)}` : "";
-  const statusBadge = s.list_status ? `<span class="badge">${esc({ following: "Following", archived: "Archived", interested: "Interested", dropped: "Dropped" }[s.list_status])}</span>` : "";
+  const statusBadge = s.list_status ? `<span class="badge">${esc({ following: "Following", archived: "Archived", interested: "Interested", dropped: "Dropped" }[s.list_status])}</span>` : isUnaired(s) ? `<span class="badge hot">${esc(outDate(s.first_air_date))}</span>` : "";
+  const unaired = isUnaired(s);
   const acts = s.list_status ? "" : `<div class="hover-actions">
       <button class="btn sm primary" data-action="discover" data-status="following" data-id="${s.id}">${ICON.plus}Follow</button>
       <button class="btn sm" data-action="discover" data-status="interested" data-id="${s.id}">Later</button>
-      <button class="btn sm" data-action="seen" data-id="${s.id}" title="Already watched it: counts as a show you like">Seen it</button></div>`;
+      ${unaired ? "" : `<button class="btn sm" data-action="seen" data-id="${s.id}" title="Already watched it: counts as a show you like">Seen it</button>`}</div>`;
   const x = dismiss ? `<button class="x" data-action="dismiss" data-id="${s.id}" data-name="${esc(s.name)}" data-poster="${esc(s.poster || "")}" title="Not interested" aria-label="Hide ${esc(s.name)} from recommendations">${ICON.x}</button>` : "";
   return `<div class="poster" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">
     ${img(s.poster, s.name, { name: s.name }).replace(/<\/div>$/, `${statusBadge}${x}${acts}</div>`)}
     <div class="name">${esc(s.name)}</div>
-    ${s.because ? `<div class="because">Because you watched ${esc(s.because)}</div>` : s.because_label ? `<div class="because">${esc(s.because_label)}</div>` : `<div class="sub">${esc([year, rating].filter(Boolean).join(" · "))}</div>`}
+    ${unaired ? "" : s.is_new ? `<div class="sub">Premiered ${esc(fmt.rel(s.first_air_date))}</div>` : ""}
+    ${s.because ? `<div class="because">Because you watched ${esc(s.because)}</div>` : s.because_label ? `<div class="because">${esc(s.because_label)}</div>` : unaired || s.is_new ? "" : `<div class="sub">${esc([year, rating].filter(Boolean).join(" · "))}</div>`}
   </div>`;
+}
+// Not out yet, but looks like your taste. Following one puts it in the Calendar, then in Up next when it premieres
+async function loadSoon(t) {
+  const paint = (list) => {
+    const box = $("#soon-recs");
+    if (!box) return;
+    if (!box.classList.contains("lead")) return void (box.innerHTML = shelf("New and coming soon", list, "picked for you"));
+    list = fresh(list);
+    const coming = list.filter(isUnaired).sort((a, b) => a.first_air_date.localeCompare(b.first_air_date));
+    const group = (title, shows) => (shows.length ? `<h3 class="group">${title}</h3><div class="grid">${shows.map((s) => discoverCard(s, { dismiss: true })).join("")}</div>` : "");
+    box.innerHTML = list.length ? group("Out now", list.filter((s) => !isUnaired(s))) + group("Coming up", coming)
+      : `<div class="empty"><h3>Nothing new for you right now</h3><p>Shows that fit your taste appear here when they're announced.</p></div>`;
+  };
+  const have = cached("/api/coming-soon");
+  if (have) paint(have);
+  try {
+    const r = await fetchFresh("/api/coming-soon");
+    if (t === token && (!have || r.changed)) paint(r.data);
+  } catch (e) {
+    const box = $("#soon-recs.lead"); // elsewhere it's an extra: the page is fine without it
+    if (t === token && !have && box) box.innerHTML = `<div class="error-box"><p>${esc(e.message)}</p></div>`;
+  }
 }
 async function loadRecs(t) {
   const paint = (recs) => {
     const box = $("#recs");
     if (!box) return;
     recs = fresh(recs);
+    const older = $("#older"); // only a bonus below the new ones: nothing to say, nothing to show
+    if (older) older.hidden = !recs.length;
     recBuffer = recs.slice(18);
     box.innerHTML = recs.length
       ? `<div class="grid" id="rec-grid">${recs.slice(0, 18).map((s) => discoverCard(s, { dismiss: true })).join("")}</div>`
-      : `<div class="empty"><h3>No strong matches right now</h3><p>You've been through the confident picks. Follow, watch or drop a few more shows and new ones appear here.</p></div>`;
+      : `<div class="empty"><h3>No strong matches right now</h3><p>You've been through the good ones. More appear here as you watch and rate shows.</p></div>`;
   };
   const have = cached("/api/recommendations");
   if (have) paint(have);
@@ -814,6 +847,17 @@ async function loadRecs(t) {
   } catch (e) {
     if (t === token && !have && $("#recs")) $("#recs").innerHTML = `<div class="error-box"><p>${esc(e.message)}</p></div>`;
   }
+}
+async function undoAdd(id) {
+  try {
+    await api(`/api/shows/${id}?hide=0`, { method: "DELETE" });
+    // out of the cached library too, or the lists keep hiding it as "already yours"
+    patchCache("/api/library", (lib) => { const i = lib.findIndex((x) => x.id === id); if (i >= 0) lib.splice(i, 1); });
+    onData("/api/library", cached("/api/library") || []);
+    cache.delete("/api/recommendations");
+    cache.delete("/api/coming-soon");
+    route();
+  } catch (e) { fail(e); }
 }
 actions.discover = async (btn) => {
   const id = Number(btn.dataset.id);
@@ -826,7 +870,7 @@ actions.discover = async (btn) => {
     replaceRecCard(card);
     clearCopies(card);
     toast(btn.dataset.status === "following" ? `Following ${name}` : `Saved ${name} for later`, {
-      action: { label: "Undo", fn: () => api(`/api/shows/${id}?hide=0`, { method: "DELETE" }).then(() => { cache.delete("/api/recommendations"); route(); }).catch(fail) },
+      action: { label: "Undo", fn: () => undoAdd(id) },
     });
     prefetchSoon();
   } catch (e) { btn.disabled = false; fail(e); }
@@ -842,7 +886,7 @@ actions.seen = async (btn) => {
     if (card?.classList.contains("poster")) { replaceRecCard(card); clearCopies(card); }
     else card?.remove();
     toast(`Seen ${name}: counts toward your taste`, {
-      action: { label: "Undo", fn: () => api(`/api/shows/${id}?hide=0`, { method: "DELETE" }).then(() => { cache.delete("/api/recommendations"); route(); }).catch(fail) },
+      action: { label: "Undo", fn: () => undoAdd(id) },
     });
     prefetchSoon();
   } catch (e) { btn.disabled = false; fail(e); }
@@ -871,7 +915,7 @@ function replaceRecCard(card) {
       card.replaceWith(tmp.firstChild);
     } else card.remove();
     if (inRecs && !inRecs.children.length) {
-      inRecs.outerHTML = `<div class="empty"><h3>That's all the strong matches</h3><p>Follow, watch or drop a few more shows and new ones appear here.</p></div>`;
+      inRecs.outerHTML = `<div class="empty"><h3>That's all for now</h3><p>More appear here as you watch and rate shows.</p></div>`;
     }
   }, 240);
 }

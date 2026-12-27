@@ -135,9 +135,14 @@ const ops = [
   },
   {
     name: "recommendations",
-    description: "Personal recommendations, learned from what you keep, pass on and drop.",
+    description: "Personal recommendations (older shows), learned from what you keep, pass on and drop. A few a week once hundreds have been passed on; see coming_soon for new ones.",
     params: { limit: { type: "number", description: "Max results (default 20)" } },
     run: async ({ limit = 20 }) => (await get("/api/recommendations")).slice(0, limit).map(listItem),
+  },
+  {
+    name: "coming_soon",
+    description: "Shows that premiered in the last few months or haven't yet, and match the user's taste. Best match first.",
+    run: async () => (await get("/api/coming-soon")).map((s) => ({ ...listItem(s), premieres: s.first_air_date })),
   },
   {
     name: "explore",

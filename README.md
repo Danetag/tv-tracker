@@ -234,7 +234,9 @@ are the only dev dependencies.
 **Recommendations.** Candidates come from TMDB's "viewers also liked" graph for your most relevant shows
 (recent watching and follows weigh most) plus well-rated shows in the genres you keep. Each candidate is
 scored by a naive-Bayes taste model trained on what you kept versus what you passed on or dropped, then filtered
-so only confident matches show up. Passing on a show you've already watched? Use **Seen it** instead: it
+so only confident matches show up: when you've been through them, the list says so instead of padding. Other work by
+the creators of shows you loved, and new or upcoming series, are scored the same way. After 300 passes, new series lead and older ones come as
+a few strong picks a week. Passing on a show you've already watched? Use **Seen it** instead: it
 counts as a show you liked.
 
 **Private.** The server only listens on 127.0.0.1, rejects foreign `Host` headers (DNS rebinding) and requires
