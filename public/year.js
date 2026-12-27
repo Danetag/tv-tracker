@@ -3,7 +3,7 @@
 window.drawYear = async function drawYear(canvas, d, labels) {
   const W = 1080, H = 1350, M = 72;
   const C = { night: "#0e1120", panel: "#1d2238", line: "#343b5a", paper: "#ece7dc", dim: "#a3a5b6", tally: "#ffb547" };
-  const display = (px, w = 640) => `${w} ${px}px Bricolage, system-ui, sans-serif`;
+  const display = (px, w = 600) => `${w} ${px}px "Special Gothic", system-ui, sans-serif`;
   const body = (px) => `400 ${px}px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
   const load = (src) => new Promise((done) => {
     if (!src) return done(null);

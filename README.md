@@ -287,7 +287,7 @@ Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 This product uses the TMDB API but is not endorsed or certified by TMDB. Show data and images © their respective
 owners via TMDB.
 
-Fonts: [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) and [IBM Plex Mono](https://github.com/IBM/plex),
+Fonts: [Special Gothic](https://github.com/AlistairMcCready/Special-Gothic) and [IBM Plex Mono](https://github.com/IBM/plex),
 both under the SIL Open Font License (see `public/fonts/`).
 
 ## License
