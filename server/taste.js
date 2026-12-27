@@ -173,7 +173,7 @@ function buildModel() {
 // there are. So with nothing rejected yet every feature is exactly 0 (a big imported library
 // says what you watch, not what you dislike), and so is a feature we've never seen.
 // `a` is additive smoothing: a feature seen on one or two shows can't dominate.
-function lean(model, t, a = isFine(t) ? 1 : 4) {
+function lean(model, t, a = isFine(t) ? 2 : 4) {
   const pos = model.pos.get(t) || 0, neg = model.neg.get(t) || 0;
   const n = model.nPos + model.nNeg;
   if (!n) return 0;
@@ -184,8 +184,8 @@ function lean(model, t, a = isFine(t) ? 1 : 4) {
 // > 0: like what you keep; < 0: like what you pass on; 0 = no opinion.
 // Weights checked by cross-validation on a real library: themes and
 // networks predict best, the broad traits mostly echo what's popular. A show can have 1 or 30
-// themes, hence the square root.
-function tasteScore(model, f) {
+// themes, hence the square root; under 5, a single odd theme mustn't decide it.
+function tasteScore(model, f, networkWeight = 1) {
   let broad = 0, network = 0, creator = 0, theme = 0, themes = 0;
   for (const t of tokens(f)) {
     const x = lean(model, t);
@@ -194,14 +194,14 @@ function tasteScore(model, f) {
     else if (t[0] === "c") creator += x;
     else { theme += x; themes++; }
   }
-  return 0.5 * broad + network + 0.5 * creator + theme / Math.sqrt(themes || 1);
+  return 0.5 * broad + networkWeight * network + 0.5 * creator + theme / Math.sqrt(Math.max(themes, 5));
 }
 
 // Networks or themes you clearly lean towards, best first: places to look for more
 function favourites(model, kind, count) {
   return [...model.pos].filter(([t, n]) => t.startsWith(kind + ":") && n >= 3) // 2 is often one show and its spin-off
     .map(([t, n]) => ({ id: Number(t.slice(2)), n, lean: lean(model, t), name: model.names[t] }))
-    .filter((x) => x.lean >= 0)
+    .filter((x) => x.lean >= (kind === "k" ? 0.3 : 0))
     .sort((a, b) => (b.lean + 0.3) * Math.log1p(b.n) - (a.lean + 0.3) * Math.log1p(a.n))
     .slice(0, count);
 }

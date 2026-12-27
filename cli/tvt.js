@@ -29,6 +29,7 @@ Change things
 Discover
   search <query>
   recs [--limit 20]                 personal recommendations
+  coming-soon                       new and upcoming shows that match your taste
   explore                           trending, popular, top rated
   pass <show>                       not interested (teaches recommendations)
   seen <show>                       already watched all of it
@@ -54,7 +55,7 @@ Talks to the running TV Tracker app when it's open, so its window updates live.
 const VERBS = {
   library: ["library"], show: ["show", "show"], "up-next": ["up_next"], next: ["up_next"], calendar: ["calendar"],
   history: ["history"], stats: ["stats"], year: ["year", "year"], search: ["search", "query"], recs: ["recommendations"],
-  recommendations: ["recommendations"], explore: ["explore"], hidden: ["hidden"], export: ["export"],
+  recommendations: ["recommendations"], explore: ["explore"], "coming-soon": ["coming_soon"], hidden: ["hidden"], export: ["export"],
   add: ["add_show", "show"], status: ["set_status", "show", "status"], remove: ["remove_show", "show"], rate: ["rate", "show", "rating"],
   watched: ["mark_watched", "show", "episodes"], unwatched: ["unmark_watched", "show", "episodes"],
   pass: ["pass", "show"], seen: ["seen", "show"], unhide: ["unhide", "show"], sync: ["sync"], settings: ["settings"],

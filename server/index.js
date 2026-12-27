@@ -14,7 +14,7 @@ const sync = require("./sync");
 const taste = require("./taste");
 const { route, httpError, num, createServer } = require("./http");
 const { yearReview } = require("./year");
-const { recommendations, remember, seenFeatures, passedTitles, sameTitle, SKIP_GENRES } = require("./recommend");
+const { comingSoon, weeklyPicks, wellTravelled, recommendations, remember, seenFeatures, passedTitles, sameTitle, SKIP_GENRES } = require("./recommend");
 const { createImporter, csvRows } = require("./importer");
 const plex = require("./plex");
 const jellyfin = require("./jellyfin");
@@ -559,13 +559,17 @@ route("GET", "/api/explore", async () => {
   const [trending, popular, topRated] = await Promise.all([pages(tmdb.trending, 2), pages(tmdb.popular, 4), pages(tmdb.topRated, 3)]);
   const shelf = (list) => mapTmdbList(list, { hideTracked: true, curate: true }).slice(0, 20);
   return {
+    weekly: wellTravelled(), // new shows lead, and older picks come a few a week
     trending: shelf(trending),
     popular: shelf(popular),
     top_rated: shelf(topRated),
   };
 });
 
-route("GET", "/api/recommendations", ({ query }) => recommendations({ debug: query.get("debug") === "1", version: libVersion }));
+route("GET", "/api/recommendations", ({ query }) =>
+  query.get("debug") !== "1" && wellTravelled() ? weeklyPicks({ version: libVersion }) : recommendations({ debug: query.get("debug") === "1", version: libVersion }));
+
+route("GET", "/api/coming-soon", () => comingSoon({ version: libVersion }));
 
 route("POST", "/api/shows/:id/dismiss", ({ params, body }) => {
   const id = num(params.id, "id");

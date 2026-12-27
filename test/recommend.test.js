@@ -9,7 +9,7 @@ process.env.TVT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tvt-rec-"));
 process.env.TMDB_API_KEY = "test-key";
 const { db, stmt } = require("../server/db");
 const taste = require("../server/taste");
-const { recommendations, diversify, isVersion } = require("../server/recommend");
+const { recommendations, diversify, isVersion, comingSoon, weeklyPicks, wellTravelled } = require("../server/recommend");
 
 const COMEDY = 35, DRAMA = 18, SCIFI = 10765;
 const f = (g, l = "en") => ({ g: [g], l, y: 2021, va: 7.8, vc: 900 });
@@ -162,4 +162,45 @@ test("other versions of a show you loved, and low scores near a favorite", async
   assert.deepEqual(await run(4, 201), ["Blind Date: Sweden", "Low Scorer"]);
   assert.deepEqual(await run(3, 202), ["Blind Date: Sweden"]);
   assert.deepEqual(await run(2, 203), []);
+});
+test("no filler: after many passes, a show you'd dislike isn't offered to fill the list", async (t) => {
+  const realFetch = global.fetch;
+  t.after(() => { global.fetch = realFetch; });
+  db.exec("DELETE FROM watched_episodes; DELETE FROM shows; DELETE FROM dismissed_shows; DELETE FROM tmdb_cache; DELETE FROM show_facts;");
+  require("../server/tmdb").clearMemory();
+  for (let i = 0; i < 60; i++) {
+    stmt.dismissShow.run({ show_id: 6000 + i, name: `Passed ${i}`, poster: null });
+    db.prepare("UPDATE dismissed_shows SET features = ? WHERE show_id = ?").run(JSON.stringify(f(COMEDY)), 6000 + i);
+  }
+  for (let i = 1; i <= 8; i++) {
+    stmt.upsertShow.run({ id: i, name: `Kept ${i}`, overview: "", poster_path: "/p", backdrop_path: null, first_air_date: "2020-01-01", status: "Ended", following: 1, list_status: "following" });
+    stmt.markWatchedAt.run({ show_id: i, season_number: 1, episode_number: 1, watched_at: "2024-01-01 20:00:00" });
+    db.prepare("UPDATE shows SET genres = '[\"Drama\"]', original_language = 'en', rating = 3 WHERE id = ?").run(i);
+  }
+  const cand = (id, genre) => ({ id, name: `Cand ${id}`, poster_path: "/p", genre_ids: [genre], original_language: "en", first_air_date: "2021-01-01", vote_average: 8, vote_count: 900 });
+  global.fetch = async (u) => new Response(JSON.stringify({ results: /recommendations/.test(String(u)) ? [cand(801, DRAMA), cand(802, COMEDY), cand(803, COMEDY)] : [] }), { status: 200 });
+  assert.deepEqual((await recommendations({ version: 301 })).map((r) => r.id), [801]);
+
+  // not out yet: new and future premieres you'd like
+  const day = (n) => new Date(Date.now() + n * 86400_000).toLocaleDateString("en-CA");
+  const soon = (id, genre, n, more) => ({ ...cand(id, genre), vote_average: 0, vote_count: 0, popularity: 40, first_air_date: day(n), ...more });
+  const facts = { keywords: { results: [{ id: 5, name: "heist" }] }, networks: [], created_by: [] };
+  for (let i = 1; i <= 8; i++) db.prepare("INSERT OR REPLACE INTO show_facts VALUES (?, ?, 0)").run(i, JSON.stringify({ k: [5], names: { "k:5": "heist" } }));
+  global.fetch = async (u) => new Response(JSON.stringify(/\/tv\/8\d\d\?/.test(String(u)) ? (/\/tv\/813/.test(String(u)) ? {} : facts) : { results: [soon(811, DRAMA, 60), soon(812, DRAMA, 20), soon(813, COMEDY, 30), soon(814, DRAMA, -5), soon(815, DRAMA, -300), soon(816, DRAMA, 9, { popularity: 1 }), soon(817, DRAMA, 9, { original_language: "xx" })] }), { status: 200 });
+  const list = await comingSoon({ version: 1 });
+  assert.deepEqual(list.map((r) => r.id).sort(), [811, 812, 814]);
+  assert.equal(list[0].because_label, "Theme · Heist");
+});
+test("weekly picks stay put: passing on one brings no replacement", async (t) => {
+  const realFetch = global.fetch;
+  t.after(() => { global.fetch = realFetch; });
+  db.exec("DELETE FROM tmdb_cache; DELETE FROM show_facts;");
+  require("../server/tmdb").clearMemory();
+  const cand = (id) => ({ id, name: `Pick ${id}`, poster_path: "/p", genre_ids: [DRAMA], original_language: "en", first_air_date: "2021-01-01", vote_average: 8, vote_count: 900 });
+  global.fetch = async (u) => new Response(JSON.stringify({ results: /recommendations/.test(String(u)) ? Array.from({ length: 15 }, (_, i) => cand(900 + i)) : [] }), { status: 200 });
+  assert.equal(wellTravelled(), false);
+  const first = await weeklyPicks({ version: 401 });
+  assert.equal(first.length, 6);
+  stmt.dismissShow.run({ show_id: first[0].id, name: first[0].name, poster: null });
+  assert.deepEqual((await weeklyPicks({ version: 402 })).map((r) => r.id), first.slice(1).map((r) => r.id));
 });

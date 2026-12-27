@@ -366,6 +366,9 @@ select.select:focus, input.input:focus { border-color: var(--tally); }
 .poster .x svg { width: 12px; height: 12px; stroke: currentColor; stroke-width: 2.6; fill: none; stroke-linecap: round; }
 .poster.leaving { animation: leave 0.25s var(--ease) forwards; }
 
+.group { margin: 0 0 14px; font: 600 15px/1.2 var(--body); color: var(--paper-dim); }
+.grid + .group { margin-top: 34px; }
+#soon-recs > .section { margin-top: 44px; }
 .shelf { display: grid; grid-auto-flow: column; grid-auto-columns: 148px; gap: 16px; overflow-x: auto; padding-bottom: 12px;
   scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 .shelf .poster { scroll-snap-align: start; content-visibility: visible; }
