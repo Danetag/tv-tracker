@@ -9,7 +9,7 @@ process.env.TVT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tvt-rec-"));
 process.env.TMDB_API_KEY = "test-key";
 const { db, stmt } = require("../server/db");
 const taste = require("../server/taste");
-const { recommendations, diversify } = require("../server/recommend");
+const { recommendations, diversify, isVersion } = require("../server/recommend");
 
 const COMEDY = 35, DRAMA = 18, SCIFI = 10765;
 const f = (g, l = "en") => ({ g: [g], l, y: 2021, va: 7.8, vc: 900 });
@@ -133,5 +133,33 @@ test("a rating overrules status and episode count", () => {
   };
   assert.ok(weigh("archived", 60, 1) < -1, "finished it, didn't like it");
   assert.ok(weigh("following", 60, 3) > weigh("following", 60, 2));
+  assert.ok(weigh("archived", 3, 4) > weigh("following", 60, 3), "an all-time favorite counts most");
   assert.ok(weigh("dropped", 10, null) < 0 && weigh("dropped", 10, 2) > 0);
+});
+test("other versions of a show you loved, and low scores near a favorite", async (t) => {
+  assert.ok(isVersion("Love Is Blind", "Love Is Blind: Sweden") && isVersion("Love Is Blind", "Love Is Blind, Habibi") && isVersion("The Office", "The Office"));
+  assert.ok(!isVersion("Dark", "Dark Matter") && !isVersion("Dark", "Darkwing Duck"));
+
+  const realFetch = global.fetch;
+  t.after(() => { global.fetch = realFetch; });
+  const REALITY = 10764;
+  const cand = (id, name, va, vc) => ({ id, name, poster_path: "/p", genre_ids: [REALITY], original_language: "en", first_air_date: "2021-01-01", vote_average: va, vote_count: vc });
+  global.fetch = async (u) => {
+    u = String(u);
+    const results = /search\/tv/.test(u) ? [cand(701, "Blind Date: Sweden", 5.1, 4), cand(702, "Blind Date: Passed", 7, 90), cand(703, "Blind Dates of Doom", 9, 900)]
+      : /tv\/700\/recommendations/.test(u) && !/page=2/.test(u) ? [cand(704, "Low Scorer", 6, 20), cand(705, "Awful", 4, 900)] : [];
+    return new Response(JSON.stringify({ results }), { status: 200 });
+  };
+  const run = async (rating, version) => {
+    db.exec("DELETE FROM watched_episodes; DELETE FROM shows; DELETE FROM dismissed_shows; DELETE FROM tmdb_cache;");
+    require("../server/tmdb").clearMemory();
+    stmt.dismissShow.run({ show_id: 702, name: "Blind Date: Passed", poster: null });
+    stmt.upsertShow.run({ id: 700, name: "Blind Date", overview: "", poster_path: "/p", backdrop_path: null, first_air_date: "2020-01-01", status: "Ended", following: 1, list_status: "following" });
+    stmt.markWatchedAt.run({ show_id: 700, season_number: 1, episode_number: 1, watched_at: "2024-01-01 20:00:00" });
+    db.prepare("UPDATE shows SET genres = '[\"Reality\"]', rating = ? WHERE id = 700").run(rating);
+    return (await recommendations({ version })).map((r) => r.name).sort();
+  };
+  assert.deepEqual(await run(4, 201), ["Blind Date: Sweden", "Low Scorer"]);
+  assert.deepEqual(await run(3, 202), ["Blind Date: Sweden"]);
+  assert.deepEqual(await run(2, 203), []);
 });

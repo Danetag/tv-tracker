@@ -147,6 +147,11 @@ test("ratings: set, clear, validate, and survive a backup", async () => {
   assert.equal(await saved(), 1, "a restore doesn't overwrite a newer rating");
   assert.equal((await post("/api/shows/990100/rating", { rating: 7 })).status, 400);
   assert.equal((await post("/api/shows/990101/rating", { rating: 2 })).status, 404);
+  assert.equal((await post("/api/shows/990100/rating", { rating: 4 })).status, 200);
+  assert.equal(await saved(), 4);
+  await post("/api/shows/990100/rating", { rating: null });
+  await post("/api/restore", { app: "tv-tracker", shows: [{ ...show, rating: 4 }] });
+  assert.equal(await saved(), 4, "a favorite survives a restore");
   await post("/api/shows/990100/rating", { rating: null });
   assert.equal(await saved(), null);
   db.exec("DELETE FROM shows WHERE id = 990100");

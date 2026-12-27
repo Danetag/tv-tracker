@@ -12,7 +12,7 @@ const epList = {
 };
 const ep = (s, e) => `S${String(s).padStart(2, "0")}E${String(e).padStart(2, "0")}`;
 
-const ratingName = { 1: "not_for_me", 2: "liked", 3: "loved" };
+const ratingName = { 1: "not_for_me", 2: "liked", 3: "loved", 4: "favorite" };
 const libRow = (s) => ({
   id: s.id,
   name: s.name,
@@ -215,12 +215,12 @@ const ops = [
   },
   {
     name: "rate",
-    description: "Rate a show in the library: not_for_me, liked, loved, or clear to remove the rating. Ratings steer recommendations and count more than how much was watched.",
-    params: { show, rating: { type: "string", enum: ["not_for_me", "liked", "loved", "clear"] } },
+    description: "Rate a show in the library: not_for_me, liked, loved, favorite (all-time), or clear to remove the rating. Ratings steer recommendations and count more than how much was watched.",
+    params: { show, rating: { type: "string", enum: ["not_for_me", "liked", "loved", "favorite", "clear"] } },
     required: ["show", "rating"],
     run: async ({ show: ref, rating }) => {
-      const value = { not_for_me: 1, liked: 2, loved: 3, clear: null }[rating];
-      if (value === undefined) throw new Error("rating must be not_for_me, liked, loved or clear");
+      const value = { not_for_me: 1, liked: 2, loved: 3, favorite: 4, clear: null }[rating];
+      if (value === undefined) throw new Error("rating must be not_for_me, liked, loved, favorite or clear");
       const r = await post(`/api/shows/${await resolveId(ref)}/rating`, { rating: value });
       return libRow(r.library);
     },
