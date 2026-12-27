@@ -324,7 +324,7 @@ function epCard(e) {
   return `
     <article class="ep-card" data-go="#show/${e.show_id}" data-show="${e.show_id}" data-key="${e.show_id}" tabindex="0">
       <div class="ph">${e.poster_large ? `<img src="${esc(e.poster_large)}" alt="" loading="lazy" decoding="async">` : `<div class="ph-name">${esc(e.show_name)}</div>`}
-        ${justPremiered(e) ? `<span class="badge">New</span>` : ""}
+        ${justPremiered(e) ? `<span class="badge hot">New</span>` : ""}
         <button class="check" data-action="upnext-watch" data-show-id="${e.show_id}" data-s="${e.season_number}" data-e="${e.episode_number}"
           title="Mark S${pad(e.season_number)}E${pad(e.episode_number)} watched" aria-label="Mark ${esc(e.show_name)} S${e.season_number} E${e.episode_number} watched">${ICON.check}</button>
       </div>
@@ -541,7 +541,7 @@ function paintTidy(lib) {
     ${tried.length || kids.length ? `<div class="ob-bottom">
         <p class="faint" style="max-width:520px;margin:0"><b>Drop</b> moves them to Dropped: off Up next and your lists, history kept.
           <b>Remove</b> deletes them and their history.</p>
-        <div class="ob-go"><span id="tidy-count" class="mono faint"></span>
+        <div class="ob-go"><span id="tidy-count" class="faint"></span>
           <button class="btn" data-action="tidy-apply" data-do="remove">Remove shows</button>
           <button class="btn primary" data-action="tidy-apply" data-do="dropped">Drop shows</button></div>
       </div>` : `<div class="empty"><p>Nothing to tidy. Every show you follow is one you've really watched.</p><a class="btn" href="#shows">Back to My shows</a></div>`}`;
@@ -1008,7 +1008,7 @@ function paintShow() {
   view.innerHTML = `
     <div class="hero">
       <div class="hero-bg">${s.backdrop ? `<img src="${esc(s.backdrop)}" alt="" decoding="async">` : ""}</div>
-      <button class="back no-drag" data-action="back">${ICON.back} Back</button>
+      <button class="up-link no-drag" data-action="back">${ICON.back}Back</button>
       <div class="hero-inner">
         ${img(s.poster, s.name, { name: s.name, cls: "poster-lg" })}
         <div>
@@ -1076,12 +1076,12 @@ function paintSide() {
       <h3>Progress</h3>
       <div class="nums"><b>${pct}%</b><span class="dim">${p.watched} of ${p.aired} aired</span></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <div class="faint mono" style="font-size:11px">${p.left ? `${plural(p.left, "episode")} left${p.leftMin ? ` · ~${hours ? `${hours}h ` : ""}${mins}m` : ""}` : p.aired ? "All caught up" : "Nothing has aired yet"}</div>
+      <div class="faint" style="font-size:11px">${p.left ? `${plural(p.left, "episode")} left${p.leftMin ? ` · ~${hours ? `${hours}h ` : ""}${mins}m` : ""}` : p.aired ? "All caught up" : "Nothing has aired yet"}</div>
     </div>
     ${nu ? `<div class="side-card"><h3>Up next</h3><div class="next-up"><div class="grow">${code(nu.s, nu.e.episode_number)}<div class="t">${esc(nu.e.name || "TBA")}</div></div>
       <button class="check" data-action="ep-toggle" data-s="${nu.s}" data-e="${nu.e.episode_number}" title="Mark watched" aria-label="Mark next episode watched">${ICON.check}</button></div></div>` : ""}
     ${soon ? `<div class="side-card"><h3>Next airing</h3><div class="next-up"><div class="grow">${code(soon.s, soon.e.episode_number)}<div class="t">${esc(soon.e.name || "TBA")}</div>
-      <div class="faint mono" style="font-size:11px;margin-top:4px">${esc(fmt.long(soon.e.air_date))} · ${esc(fmt.rel(soon.e.air_date))}</div></div></div></div>` : ""}
+      <div class="faint" style="font-size:11px;margin-top:4px">${esc(fmt.long(soon.e.air_date))} · ${esc(fmt.rel(soon.e.air_date))}</div></div></div></div>` : ""}
     ${providers}`;
 }
 
@@ -1103,7 +1103,7 @@ function paintEpisodes() {
   const aired = season.episodes.filter(isAired);
   const w = aired.filter((e) => e.watched_at).length;
   const all = aired.length > 0 && w === aired.length;
-  $("#season-head").innerHTML = `<div class="grow"><span class="mono faint" style="font-size:11px">${aired.length ? `${w} / ${aired.length} watched` : "Not aired yet"}${season.episodes.length > aired.length ? ` · ${season.episodes.length - aired.length} upcoming` : ""}</span></div>
+  $("#season-head").innerHTML = `<div class="grow"><span class="faint" style="font-size:11px">${aired.length ? `${w} / ${aired.length} watched` : "Not aired yet"}${season.episodes.length > aired.length ? ` · ${season.episodes.length - aired.length} upcoming` : ""}</span></div>
     ${aired.length ? `<button class="btn sm ${all ? "" : "primary"}" data-action="season-toggle" data-all="${all}">${all ? "Unmark season" : `${ICON.check}Mark season watched`}</button>` : ""}`;
   $("#episodes").innerHTML = season.episodes.length ? season.episodes.map((e) => epRow(season.season_number, e)).join("") : `<div class="empty"><p>No episodes listed yet.</p></div>`;
 }
@@ -1513,7 +1513,7 @@ function paintSettings(st, dismissed) {
         <h3>Library sync</h3>
         <p>Episodes and air dates refresh every hour.</p>
         <div class="row">
-          <span class="mono faint" style="flex:1;font-size:11px" id="settings-sync">${esc(syncLabel(sync))}</span>
+          <span class="faint" style="flex:1;font-size:11px" id="settings-sync">${esc(syncLabel(sync))}</span>
           <button class="btn" data-action="sync-now" ${sync.running ? "disabled" : ""}>Refresh shows</button>
         </div>
       </section>
@@ -1546,7 +1546,7 @@ function paintSettings(st, dismissed) {
       <section class="setting">
         <h3>Hidden recommendations</h3>
         <p>${dismissed.length ? `${plural(dismissed.length, "show")} hidden. Already watched one? “Seen it” counts it as a show you like.` : "Shows you hide from recommendations appear here."}</p>
-        ${dismissed.length ? `<div class="mini-list">${dismissed.map((d) => `<div class="mini-row">${img(d.poster, "", { w: 26, h: 39 })}<span>${esc(d.name || "Unknown show")}</span>
+        ${dismissed.length ? `<div class="mini-list">${dismissed.map((d) => `<div class="mini-row">${img(d.poster, "", { w: 30, h: 45 })}<span>${esc(d.name || "Unknown show")}</span>
           <button class="btn sm ghost" data-action="seen" data-id="${d.id}" title="Already watched it: counts as a show you like">Seen it</button>
           <button class="btn sm" data-action="undismiss" data-id="${d.id}">Restore</button></div>`).join("")}</div>` : ""}
       </section>
@@ -1561,35 +1561,38 @@ function paintSettings(st, dismissed) {
       </section>
       <section class="setting">
         <h3>About</h3>
-        <dl class="kv"><dt>Version</dt><dd>${esc(st.version)} · ${esc(osName())}</dd><dt>Data file</dt><dd>${esc(st.db_path)}</dd><dt>Data</dt><dd>This product uses the TMDB API but is not endorsed or certified by TMDB.</dd>
+        <dl class="kv"><dt>Version</dt><dd>${esc(st.version)} · ${esc(osName())}</dd><dt>Data file</dt><dd class="mono">${esc(st.db_path)}</dd><dt>Data</dt><dd>This product uses the TMDB API but is not endorsed or certified by TMDB.</dd>
           <dt>Source</dt><dd><a href="https://github.com/Danetag/tv-tracker" target="_blank" rel="noopener">github.com/Danetag/tv-tracker</a> · MIT license</dd></dl>
       </section>
     </div>`;
 }
 // ---- Plex
 let plexFlow = null; // { state: "waiting" | "choose", servers? } while signing in
-function plexSetting(p) {
-  const head = (pill) => `<div class="row" style="align-items:flex-start"><div style="flex:1"><h3>Plex</h3>
-    <p style="margin:0">Episodes you finish in Plex get checked off here automatically, every 15 minutes.</p></div>${pill}</div>`;
-  if (p?.connected) {
-    const r = p.last_result;
-    const line = p.running ? "Syncing…" : p.error ? `Last sync failed: ${p.error}`
-      : p.last_sync ? `Last synced ${fmt.ago(p.last_sync)}${r ? ` · ${plural(r.episodes_marked, "episode")} marked${r.added ? `, ${plural(r.added, "show")} added` : ""}` : ""}`
-      : "First sync starting…";
-    return head(p.error ? `<span class="pill">Needs attention</span>` : "") + `
-      <div class="row" style="margin-top:12px"><span style="flex:1;font-size:13px"><b>${esc(p.server || "Plex")}</b>
-        <span class="faint"> · ${esc(line)}</span></span>
-        <button class="btn" data-action="plex-sync" ${p.running ? "disabled" : ""}>Sync Plex</button>
-        <button class="btn ghost" data-action="plex-disconnect">Disconnect</button></div>`;
-  }
-  if (plexFlow?.state === "waiting") return head("") + `
+// The panel every media server shares: what it does, whether it's in trouble, and its controls once connected
+function serverPanel(key, name, p, setup) {
+  const head = `<div class="row" style="align-items:flex-start"><div style="flex:1"><h3>${name}</h3>
+    <p style="margin:0">Episodes you finish in ${name} get checked off here automatically, every 15 minutes.</p></div>${p?.connected && p.error ? `<span class="pill">Needs attention</span>` : ""}</div>`;
+  if (!p?.connected) return head + setup();
+  const r = p.last_result;
+  const line = p.running ? "Syncing…" : p.error ? `Last sync failed: ${p.error}`
+    : p.last_sync ? `Last synced ${fmt.ago(p.last_sync)}${r ? ` · ${plural(r.episodes_marked, "episode")} marked${r.added ? `, ${plural(r.added, "show")} added` : ""}` : ""}`
+    : "First sync starting…";
+  return head + `
+    <div class="row" style="margin-top:12px"><span style="flex:1"><b>${esc(p.server || name)}</b>${p.user ? ` <span class="faint">as ${esc(p.user)}</span>` : ""}
+      <span class="faint"> · ${esc(line)}</span></span>
+      <button class="btn" data-action="${key}-sync" ${p.running ? "disabled" : ""}>Sync ${name}</button>
+      <button class="btn ghost" data-action="${key}-disconnect">Disconnect</button></div>`;
+}
+const plexSetting = (p) => serverPanel("plex", "Plex", p, plexSetup);
+function plexSetup() {
+  if (plexFlow?.state === "waiting") return `
     <div class="row" style="margin-top:12px"><span class="spin"></span><span style="flex:1">Approve TV Tracker in the Plex page that just opened in your browser.</span>
       <button class="btn ghost" data-action="plex-cancel">Cancel</button></div>`;
-  if (plexFlow?.state === "choose") return head("") + `
+  if (plexFlow?.state === "choose") return `
     <p style="margin-top:12px">Which server should TV Tracker read your plays from?</p>
     <div class="row" style="flex-wrap:wrap">${plexFlow.servers.map((x) => `<button class="btn" data-action="plex-choose" data-id="${esc(x.id)}">${esc(x.name)}${x.owned ? "" : " (shared)"}</button>`).join("") || `<span class="faint">No Plex servers answered from this computer.</span>`}
       <button class="btn ghost" data-action="plex-cancel">Cancel</button></div>`;
-  return head("") + `
+  return `
     <div class="row" style="margin-top:12px"><button class="btn primary" data-action="plex-signin">Sign in with Plex</button></div>
     <details class="ob-details" style="margin-top:12px"><summary>Use a server address and token instead</summary>
       <form class="row" data-form="plex" style="margin-top:10px;flex-wrap:wrap">
@@ -1654,29 +1657,14 @@ document.addEventListener("submit", async (e) => {
 });
 
 // ---- Jellyfin
-function jellyfinSetting(p) {
-  const head = (pill) => `<div class="row" style="align-items:flex-start"><div style="flex:1"><h3>Jellyfin</h3>
-    <p style="margin:0">Episodes you finish in Jellyfin get checked off here automatically, every 15 minutes.</p></div>${pill}</div>`;
-  if (p?.connected) {
-    const r = p.last_result;
-    const line = p.running ? "Syncing…" : p.error ? `Last sync failed: ${p.error}`
-      : p.last_sync ? `Last synced ${fmt.ago(p.last_sync)}${r ? ` · ${plural(r.episodes_marked, "episode")} marked${r.added ? `, ${plural(r.added, "show")} added` : ""}` : ""}`
-      : "First sync starting…";
-    return head(p.error ? `<span class="pill">Needs attention</span>` : "") + `
-      <div class="row" style="margin-top:12px"><span style="flex:1;font-size:13px"><b>${esc(p.server || "Jellyfin")}</b>${p.user ? ` <span class="faint">as ${esc(p.user)}</span>` : ""}
-        <span class="faint"> · ${esc(line)}</span></span>
-        <button class="btn" data-action="jellyfin-sync" ${p.running ? "disabled" : ""}>Sync Jellyfin</button>
-        <button class="btn ghost" data-action="jellyfin-disconnect">Disconnect</button></div>`;
-  }
-  return head("") + `
+const jellyfinSetting = (p) => serverPanel("jellyfin", "Jellyfin", p, () => `
     <form class="row" data-form="jellyfin" style="margin-top:12px;flex-wrap:wrap">
       <input class="input" name="url" placeholder="http://192.168.1.20:8096" autocomplete="off" spellcheck="false" required style="flex:2;min-width:220px">
       <input class="input" name="username" placeholder="Username" autocomplete="off" spellcheck="false" required style="flex:1;min-width:120px">
       <input class="input" name="password" type="password" placeholder="Password" autocomplete="off" style="flex:1;min-width:120px">
       <button class="btn primary" type="submit">Connect Jellyfin</button>
     </form>
-    <p class="faint" style="font-size:11px;margin-top:8px">Your password goes only to your Jellyfin server, once. TV Tracker keeps the sign-in token it gets back, and Disconnect signs it out.</p>`;
-}
+    <p class="faint" style="font-size:11px;margin-top:8px">Your password goes only to your Jellyfin server, once. TV Tracker keeps the sign-in token it gets back, and Disconnect signs it out.</p>`);
 function repaintJellyfin(p) {
   const el = $("#jellyfin-setting");
   if (el) el.innerHTML = jellyfinSetting(p);
@@ -1912,13 +1900,13 @@ function paintObTmdb() {
             <p>Already have one? Just log in.</p>
             <a class="btn sm" href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">Open sign-up ${ICON.ext}</a></div></li>
           <li><b>2</b><div><h3>Request an API key</h3>
-            <p>In your account settings, open <span class="mono">API</span>, choose <span class="mono">Developer</span> and accept the terms.</p>
+            <p>In your account settings, open <b>API</b>, choose <b>Developer</b> and accept the terms.</p>
             <div class="row-btns"><a class="btn sm" href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Open API settings ${ICON.ext}</a></div>
             <details class="ob-details"><summary>What to put in the form</summary>
               <dl class="ob-form">${TMDB_FORM.map(([k, v]) => `<dt>${k}</dt><dd><span>${esc(v)}</span><button class="copy" data-action="ob-copy" data-text="${esc(v)}" aria-label="Copy ${k}">Copy</button></dd>`).join("")}</dl>
             </details></div></li>
           <li><b>3</b><div><h3>Paste your key here</h3>
-            <p>Either the <span class="mono">API Key</span> or the longer <span class="mono">API Read Access Token</span> works.</p>
+            <p>Either the <b>API Key</b> or the longer <b>API Read Access Token</b> works.</p>
             <form class="ob-key">
               <input class="input mono" id="ob-key" placeholder="Paste your key" autocomplete="off" spellcheck="false" aria-label="TMDB API key" ${st?.has_key ? `value="${esc(st.key_hint)}"` : ""}>
               <button class="btn primary" type="submit">Save key</button>
@@ -1989,7 +1977,7 @@ function paintObShows() {
         <label class="btn sm ghost">Import a list or Netflix history…<input type="file" accept=".csv,.json,text/csv,application/json" data-change="ob-import" hidden></label>
         <label class="btn sm ghost">Restore a backup…<input type="file" accept=".json,application/json" data-change="restore" hidden></label>
       </div>
-      <div class="ob-go"><span id="ob-count" class="mono faint"></span><a class="btn primary lg" href="#welcome/done" id="ob-next">Continue</a></div>
+      <div class="ob-go"><span id="ob-count" class="faint"></span><a class="btn primary lg" href="#welcome/done" id="ob-next">Continue</a></div>
     </div></div>`;
   const fill = (list) => { const g = $("#ob-grid"); if (g) g.innerHTML = list.length ? list.slice(0, 36).map(obPoster).join("") : `<p class="faint">No shows found.</p>`; };
   // shows already in the library (picked earlier, imported, restored) stay visible and selected, up front
