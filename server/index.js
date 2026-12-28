@@ -645,7 +645,7 @@ route("POST", "/api/settings", async ({ body }) => {
       await tmdb.tmdbFetch("/configuration");
     } catch (e) {
       settings.set("tmdb_api_key", prev);
-      throw httpError(400, e.status === 401 ? "TMDB didn't accept that key." : e.message);
+      throw httpError(400, e.status === 401 ? "TMDB didn't accept that key. Copy the whole “API Key” from themoviedb.org and paste it again." : e.message);
     }
     tmdb.clearMemory();
     sync.syncAll().catch(() => {});
