@@ -30,8 +30,9 @@ const todayStr = () => new Date().toLocaleDateString("en-CA");
 const parseDay = (d) => new Date(d + "T12:00:00");
 const parseUtc = (s) => new Date(s.replace(" ", "T") + "Z");
 const fmt = {
-  day: (d) => parseDay(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: parseDay(d).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }),
-  long: (d) => parseDay(d).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }),
+  day: (d) => parseDay(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }),
+  // "tomorrow · Jan 4, 2027", or just the date once it's more than a week away
+  when: (d) => (fmt.rel(d) === fmt.day(d) ? fmt.day(d) : `${fmt.rel(d)} · ${fmt.day(d)}`),
   rel(d) {
     const diff = Math.round((parseDay(d) - parseDay(todayStr())) / 86400000);
     if (diff === 0) return "today";
@@ -464,7 +465,7 @@ function paintCalendar(entries) {
     const rel = fmt.rel(d);
     const dow = rel === "today" || rel === "tomorrow" ? rel : dt.toLocaleDateString(undefined, { weekday: "short" });
     return `<section class="listing-day">
-      <div class="day-mark ${d === today ? "today" : ""}"><div class="dow">${esc(dow)}</div><div class="num">${dt.getDate()}</div><div class="mon">${esc(dt.toLocaleDateString(undefined, { month: "short", year: dt.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }))}</div></div>
+      <div class="day-mark ${d === today ? "today" : ""}"><div class="dow">${esc(dow)}</div><div class="num">${dt.getDate()}</div><div class="mon">${esc(dt.toLocaleDateString(undefined, { month: "short", year: "numeric" }))}</div></div>
       <div class="listing">${list.map((e) => `
         <div class="listing-row ${e.watched ? "watched" : ""}" data-go="#show/${e.show_id}" data-show="${e.show_id}" tabindex="0">
           ${img(e.poster, "", { w: 40, h: 60 })}
@@ -628,12 +629,12 @@ actions["fav-pick"] = async (b) => {
   } catch (e) { b.disabled = false; fail(e); }
 };
 function libraryCard(s) {
-  let sub = "", accent = false, badge = "";
+  let sub = "", badge = "";
   if (s.state === "watching") { sub = `${s.left} left · ${Math.round(s.progress * 100)}%`; }
   else if (s.state === "not_started") sub = s.aired ? `${plural(s.aired, "episode")}` : "Not aired yet";
-  else if (s.state === "caught_up") { sub = s.next_air_date ? `Next ${fmt.rel(s.next_air_date)}` : "Waiting on new season"; accent = !!s.next_air_date; }
+  else if (s.state === "caught_up") { sub = s.next_air_date ? `Next ${fmt.rel(s.next_air_date)}` : "Waiting on new season"; }
   else if (s.state === "completed") sub = `Completed · ${s.aired} eps`;
-  else if (s.state === "archived") sub = s.watched ? `Archived · ${s.watched}/${s.aired}` : "Archived";
+  else if (s.state === "archived") sub = s.watched ? `Archived · ${s.watched} of ${s.aired}` : "Archived";
   else if (s.state === "dropped") sub = s.last_episode ? `Dropped at S${pad(s.last_episode.season)}E${pad(s.last_episode.episode)}` : "Dropped";
   else if (s.state === "interested") sub = s.first_air_date ? s.first_air_date.slice(0, 4) : "Interested";
   if (s.next_air_date && s.next_air_date <= addDays(todayStr(), 7) && s.list_status === "following") badge = `<span class="badge hot">${esc(fmt.rel(s.next_air_date))}</span>`;
@@ -642,7 +643,7 @@ function libraryCard(s) {
     : `<button class="btn sm primary" data-action="set-status" data-status="following" data-id="${s.id}">${ICON.plus}Follow</button>`;
   return `<div class="poster" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">
     ${img(s.poster, s.name, { name: s.name }).replace(/<\/div>$/, `${s.list_status !== "interested" && s.aired ? `<div class="progress"><i style="width:${(s.progress * 100).toFixed(1)}%"></i></div>` : ""}${badge}<div class="hover-actions">${quick}</div></div>`)}
-    <div class="name">${s.rating === 4 ? `<span class="fav" role="img" aria-label="All-time favorite" title="All-time favorite">${ICON.star}</span> ` : ""}${esc(s.name)}</div><div class="sub ${accent ? "accent" : ""}">${esc(sub)}</div></div>`;
+    <div class="name">${s.rating === 4 ? `<span class="fav" role="img" aria-label="All-time favorite" title="All-time favorite">${ICON.star}</span> ` : ""}${esc(s.name)}</div><div class="sub">${esc(sub)}</div></div>`;
 }
 // ---- custom dropdown (replaces native <select>) ---------------------------------
 // Fires a bubbling "change" on the root with .value set, so [data-change] handlers work as before.
@@ -790,7 +791,7 @@ function shelf(title, list) {
 }
 const isUnaired = (s) => s.first_air_date > todayStr();
 // "Out Jan 21", with the year once the day alone could be misread
-const outDate = (d) => `Out ${parseDay(d).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d > addDays(todayStr(), 300) ? { year: "numeric" } : {}) })}`;
+const outDate = (d) => `Out ${fmt.day(d)}`;
 function discoverCard(s, { dismiss = false } = {}) {
   const year = s.first_air_date ? s.first_air_date.slice(0, 4) : "";
   const rating = s.vote_average ? `${ICON.star}${s.vote_average.toFixed(1)}` : "";
@@ -1022,7 +1023,7 @@ function paintShow() {
     <div class="show-body">
       <div>
         ${s.overview ? `<p class="overview">${esc(s.overview)}</p>` : ""}
-        ${(s.genres || []).length ? `<div class="genres">${s.genres.map((g) => `<span class="tag">${esc(g)}</span>`).join("")}</div>` : ""}
+        ${(s.genres || []).length ? `<p class="genres">${esc(s.genres.join(", "))}</p>` : ""}
         <div class="season-bar" id="season-bar" role="tablist"></div>
         <div class="season-head" id="season-head"></div>
         <div id="episodes"></div>
@@ -1081,7 +1082,7 @@ function paintSide() {
     ${nu ? `<div class="side-card"><h3>Up next</h3><div class="next-up"><div class="grow">${code(nu.s, nu.e.episode_number)}<div class="t">${esc(nu.e.name || "TBA")}</div></div>
       <button class="check" data-action="ep-toggle" data-s="${nu.s}" data-e="${nu.e.episode_number}" title="Mark watched" aria-label="Mark next episode watched">${ICON.check}</button></div></div>` : ""}
     ${soon ? `<div class="side-card"><h3>Next airing</h3><div class="next-up"><div class="grow">${code(soon.s, soon.e.episode_number)}<div class="t">${esc(soon.e.name || "TBA")}</div>
-      <div class="faint" style="font-size:11px;margin-top:4px">${esc(fmt.long(soon.e.air_date))} · ${esc(fmt.rel(soon.e.air_date))}</div></div></div></div>` : ""}
+      <div class="faint" style="font-size:11px;margin-top:4px">${esc(fmt.when(soon.e.air_date))}</div></div></div></div>` : ""}
     ${providers}`;
 }
 
@@ -1103,8 +1104,8 @@ function paintEpisodes() {
   const aired = season.episodes.filter(isAired);
   const w = aired.filter((e) => e.watched_at).length;
   const all = aired.length > 0 && w === aired.length;
-  $("#season-head").innerHTML = `<div class="grow"><span class="faint" style="font-size:11px">${aired.length ? `${w} / ${aired.length} watched` : "Not aired yet"}${season.episodes.length > aired.length ? ` · ${season.episodes.length - aired.length} upcoming` : ""}</span></div>
-    ${aired.length ? `<button class="btn sm ${all ? "" : "primary"}" data-action="season-toggle" data-all="${all}">${all ? "Unmark season" : `${ICON.check}Mark season watched`}</button>` : ""}`;
+  $("#season-head").innerHTML = `<div class="grow"><span class="faint" style="font-size:11px">${aired.length ? `${w} of ${aired.length} watched` : "Not aired yet"}${season.episodes.length > aired.length ? ` · ${season.episodes.length - aired.length} upcoming` : ""}</span></div>
+    ${aired.length ? `<button class="btn sm ${all || !S.show.list_status ? "" : "primary"}" data-action="season-toggle" data-all="${all}">${all ? "Unmark season" : `${ICON.check}Mark season watched`}</button>` : ""}`;
   $("#episodes").innerHTML = season.episodes.length ? season.episodes.map((e) => epRow(season.season_number, e)).join("") : `<div class="empty"><p>No episodes listed yet.</p></div>`;
 }
 
@@ -1112,7 +1113,7 @@ function epRow(sn, e) {
   const aired = isAired(e);
   const w = !!e.watched_at;
   const date = e.air_date
-    ? aired ? fmt.day(e.air_date) : `<span class="soon">Airs ${esc(fmt.rel(e.air_date))}</span>${fmt.rel(e.air_date) !== fmt.day(e.air_date) ? ` · ${fmt.day(e.air_date)}` : ""}`
+    ? aired ? fmt.day(e.air_date) : `Airs ${esc(fmt.when(e.air_date))}`
     : "No air date yet";
   return `<div class="ep-row ${aired ? "" : "unaired"} ${w ? "is-watched" : ""}" id="ep-${sn}-${e.episode_number}">
     <button class="check sm ${w ? "on" : ""}" data-action="ep-toggle" data-s="${sn}" data-e="${e.episode_number}" ${aired ? "" : "disabled"}
@@ -1120,7 +1121,7 @@ function epRow(sn, e) {
     <div class="num">E${pad(e.episode_number)}</div>
     <div style="min-width:0">
       <div class="t">${esc(e.name || `Episode ${e.episode_number}`)}</div>
-      <div class="d">${date}${e.runtime ? ` · ${fmt.runtime(e.runtime)}` : ""}${w && e.watched_at ? ` · watched ${esc(parseUtc(e.watched_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}` : ""}</div>
+      <div class="d">${date}${e.runtime ? ` · ${fmt.runtime(e.runtime)}` : ""}${w && e.watched_at ? ` · watched ${esc(fmt.day(parseUtc(e.watched_at).toLocaleDateString("en-CA")))}` : ""}</div>
       ${e.overview ? `<div class="o" data-action="expand">${esc(e.overview)}</div>` : ""}
     </div>
     ${img(e.still, "")}
@@ -1338,11 +1339,11 @@ function paintStats(st, lib, history) {
       <div class="side-card"><h3>Most watched</h3><div class="rank">${st.top_shows.map((s) => `
         <div class="rank-row" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">${img(s.poster, "", { w: 30, h: 45 })}
           <div><div class="t">${esc(s.name)}</div><div class="bar"><i style="width:${(s.episodes / maxTop) * 100}%"></i></div></div>
-          <span class="n">${s.episodes} eps · ${Math.round(s.minutes / 60)}h</span></div>`).join("")}</div></div>
-      <div class="side-card"><h3>Top genres</h3><div class="genres" style="margin:0">${st.top_genres.map((g) => `<span class="tag">${esc(g.name)} · ${fmt.n(g.n)}</span>`).join("")}</div></div>
+          <span class="n">${plural(s.episodes, "ep")} · ${Math.round(s.minutes / 60)}h</span></div>`).join("")}</div></div>
+      <div class="side-card"><h3>Top genres</h3><dl class="facts-list counts">${st.top_genres.map((g) => `<div><dt>${esc(g.name)}</dt><dd>${fmt.n(g.n)}</dd></div>`).join("")}</dl></div>
     </div>
     <h2 class="section">History</h2>
-    <div class="history">${[...groups.entries()].map(([d, list]) => `<div class="history-day">${esc(fmt.rel(d) === fmt.day(d) ? fmt.long(d) : `${fmt.rel(d)} · ${fmt.day(d)}`)}</div>${list.map((h) => `
+    <div class="history">${[...groups.entries()].map(([d, list]) => `<div class="history-day">${esc(fmt.when(d))}</div>${list.map((h) => `
       <div class="history-row" data-go="#show/${h.show_id}" data-show="${h.show_id}" tabindex="0">
         ${img(h.poster, "", { w: 30, h: 45 })}
         <div style="min-width:0"><div class="t">${esc(h.show_name)}</div><div class="s">${code(h.season_number, h.episode_number)} ${esc(h.name || "")}</div></div>
@@ -1368,7 +1369,6 @@ const yearLabels = {
   number: (n) => fmt.n(n),
   hours: (m) => (m < 60 ? plural(m, "minute") : plural(Math.round(m / 60), "hour")),
   month: (m, style = "long") => new Date(2024, m - 1, 15).toLocaleDateString(undefined, { month: style }),
-  day: (d) => parseDay(d).toLocaleDateString(undefined, { month: "long", day: "numeric" }),
 };
 function renderYear(arg, t) {
   swr([/^\d{4}$/.test(arg) ? `/api/year?y=${arg}` : "/api/year"], t, paintYear, `<div class="year"><div class="skel" style="aspect-ratio:4/5"></div><div>${skelBlocks(5, 45)}</div></div>`);
@@ -1385,7 +1385,7 @@ async function paintYear(d) {
   }
   const facts = [
     ["Busiest month", `${esc(L.month(d.best_month))}, ${L.hours(d.months[d.best_month - 1].minutes)}`],
-    d.binge && ["Longest binge", `${plural(d.binge.episodes, "episode")} of <a href="#show/${d.binge.show_id}">${esc(d.binge.name)}</a> on ${esc(L.day(d.binge.day))}`],
+    d.binge && ["Longest binge", `${plural(d.binge.episodes, "episode")} of <a href="#show/${d.binge.show_id}">${esc(d.binge.name)}</a> on ${esc(fmt.day(d.binge.day))}`],
     ["Days with TV", fmt.n(d.days)],
     d.top_genres.length && ["Top genres", esc(d.top_genres.map((g) => g.name).join(", "))],
     d.loved.length && ["Loved", d.loved.map((s) => `<a href="#show/${s.id}">${esc(s.name)}</a>`).join(", ")],
@@ -1399,8 +1399,8 @@ async function paintYear(d) {
         <div class="rank">${d.top_shows.map((s) => `
           <div class="rank-row" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">${img(s.poster, "", { w: 30, h: 45 })}
             <div><div class="t">${esc(s.name)}</div><div class="bar"><i style="width:${(s.minutes / d.top_shows[0].minutes) * 100}%"></i></div></div>
-            <span class="n">${plural(s.episodes, "ep")} · ${L.hours(s.minutes)}</span></div>`).join("")}</div>
-        <dl class="year-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
+            <span class="n">${plural(s.episodes, "ep")} · ${Math.round(s.minutes / 60)}h</span></div>`).join("")}</div>
+        <dl class="facts-list">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
         ${note}
       </div>
     </div>`;
@@ -1494,106 +1494,77 @@ function renderSettings(_, t) {
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
 const regionName = (r) => { try { return regionNames.of(r); } catch { return r; } };
 const REGIONS = ["US", "CA", "GB", "IE", "FR", "DE", "ES", "IT", "NL", "BE", "CH", "SE", "NO", "DK", "AU", "NZ", "BR", "MX", "JP", "KR", "IN"];
+// Every setting is the same row: what it is on the left, its control on the right
+const settingRow = (title, text, control) => `<div><h3>${title}</h3><p>${text}</p></div><div class="control">${control}</div>`;
+const setting = (...args) => `<section class="setting">${settingRow(...args)}</section>`;
 function paintSettings(st, dismissed) {
   const sync = st.sync;
   view.innerHTML = `
     <header class="page-head"><div class="grow"><h1>Settings</h1></div></header>
     <div class="settings">
-      <section class="setting ${st.has_key ? "" : "welcome"}">
-        <h3>${st.has_key ? "TMDB API key" : "Connect TMDB"}</h3>
-        <p>${st.has_key ? `Using key ending in <span class="mono">${esc(st.key_hint.slice(-4))}</span>. Paste a new one to replace it.`
-          : `Show, episode and air-date data comes from TMDB. Create a free key at themoviedb.org → Settings → API, then paste the “API Key” (v3) here.`}</p>
-        <form class="row" data-form="key">
+      ${setting(st.has_key ? "TMDB API key" : "Connect TMDB",
+        st.has_key ? `Using key ending in <span class="mono">${esc(st.key_hint.slice(-4))}</span>. Paste a new one to replace it.`
+          : `Show, episode and air-date data comes from TMDB. Create a free key at themoviedb.org → Settings → API, then paste the “API Key” (v3) here.`,
+        `<form class="row" data-form="key">
           <input class="input" name="key" type="password" placeholder="Paste your TMDB v3 API key" autocomplete="off" spellcheck="false" required>
-          <button class="btn primary" type="submit">Save key</button>
+          <button class="btn ${st.has_key ? "" : "primary"}" type="submit">Save key</button>
           ${st.has_key ? "" : `<a class="btn ghost" href="#welcome/tmdb">Step-by-step guide</a>`}
-        </form>
-      </section>
-      <section class="setting">
-        <h3>Library sync</h3>
-        <p>Episodes and air dates refresh every hour.</p>
-        <div class="row">
-          <span class="faint" style="flex:1;font-size:11px" id="settings-sync">${esc(syncLabel(sync))}</span>
-          <button class="btn" data-action="sync-now" ${sync.running ? "disabled" : ""}>Refresh shows</button>
-        </div>
-      </section>
-      <section class="setting">
-        <div class="row" style="align-items:center"><div style="flex:1"><h3>Region</h3><p style="margin:0">Sets the streaming services in “Where to watch”.</p></div>
-          ${dropdown("region", REGIONS.map((r) => [r, regionName(r)]).sort((a, b) => a[1].localeCompare(b[1])), st.region, { label: "Region" })}</div>
-      </section>
-      <section class="setting">
-        <div class="row" style="align-items:flex-start"><div style="flex:1"><h3>Airing-today notification</h3><p style="margin:0">Once a day, lists the episodes airing for shows you follow.</p></div>
-          <label class="toggle"><input type="checkbox" data-change="notify" ${st.notify ? "checked" : ""} aria-label="Airing-today notification"><i></i></label></div>
-      </section>
+        </form>`)}
+      ${setting("Library sync", "Episodes and air dates refresh every hour.",
+        `<div class="row"><button class="btn" data-action="sync-now" ${sync.running ? "disabled" : ""}>Refresh shows</button>
+          <span class="faint" id="settings-sync">${esc(syncLabel(sync))}</span></div>`)}
+      ${setting("Region", "Sets the streaming services in “Where to watch”.",
+        dropdown("region", REGIONS.map((r) => [r, regionName(r)]).sort((a, b) => a[1].localeCompare(b[1])), st.region, { label: "Region" }))}
+      ${setting("Airing-today notification", "Once a day, lists the episodes airing for shows you follow.",
+        `<label class="toggle"><input type="checkbox" data-change="notify" ${st.notify ? "checked" : ""} aria-label="Airing-today notification"><i></i></label>`)}
       <section class="setting" id="plex-setting">${plexSetting(st.plex)}</section>
       <section class="setting" id="jellyfin-setting">${jellyfinSetting(st.jellyfin)}</section>
-      <section class="setting">
-        <h3>Import from another app</h3>
-        <p>A list from TV Time, Trakt or a spreadsheet (CSV or JSON), or your Netflix viewing history: on netflix.com, go to
-          Account → Profiles → Viewing activity, then <b>Download all</b>. Shows you already track keep their status.</p>
-        <div class="row">
-          <label class="btn" style="cursor:pointer">Import a file…<input type="file" accept=".csv,.json,text/csv,application/json" data-change="import-file" hidden></label>
-        </div>
-      </section>
-      <section class="setting">
-        <h3>Backup</h3>
-        <p>Importing a backup adds to your library. It replaces nothing.</p>
-        <div class="row">
-          <a class="btn" href="/api/backup" download>Export backup</a>
-          <label class="btn ghost" style="cursor:pointer">Import backup…<input type="file" accept="application/json,.json" data-change="restore" hidden></label>
-        </div>
-      </section>
-      <section class="setting">
-        <h3>Hidden recommendations</h3>
-        <p>${dismissed.length ? `${plural(dismissed.length, "show")} hidden. Already watched one? “Seen it” counts it as a show you like.` : "Shows you hide from recommendations appear here."}</p>
-        ${dismissed.length ? `<div class="mini-list">${dismissed.map((d) => `<div class="mini-row">${img(d.poster, "", { w: 30, h: 45 })}<span>${esc(d.name || "Unknown show")}</span>
+      ${setting("Import from another app", `A list from TV Time, Trakt or a spreadsheet (CSV or JSON), or your Netflix viewing history: on netflix.com, go to
+          Account → Profiles → Viewing activity, then <b>Download all</b>. Shows you already track keep their status.`,
+        `<label class="btn">Import a file…<input type="file" accept=".csv,.json,text/csv,application/json" data-change="import-file" hidden></label>`)}
+      ${setting("Backup", "Importing a backup adds to your library. It replaces nothing.",
+        `<div class="row"><a class="btn" href="/api/backup" download>Export backup</a>
+          <label class="btn ghost">Import backup…<input type="file" accept="application/json,.json" data-change="restore" hidden></label></div>`)}
+      ${setting("Hidden recommendations",
+        dismissed.length ? `${plural(dismissed.length, "show")} hidden. Already watched one? “Seen it” counts it as a show you like.` : "Shows you hide from recommendations appear here.",
+        dismissed.length ? `<div class="mini-list">${dismissed.map((d) => `<div class="mini-row">${img(d.poster, "", { w: 30, h: 45 })}<span>${esc(d.name || "Unknown show")}</span>
           <button class="btn sm ghost" data-action="seen" data-id="${d.id}" title="Already watched it: counts as a show you like">Seen it</button>
-          <button class="btn sm" data-action="undismiss" data-id="${d.id}">Restore</button></div>`).join("")}</div>` : ""}
-      </section>
-      <section class="setting">
-        <h3>Feedback</h3>
-        <p>Opens GitHub (free account needed). Bug reports include your version and OS, nothing else.</p>
-        <div class="row">
-          <a class="btn" href="${feedbackLinks(st.version).bug}" target="_blank" rel="noopener">Report a bug</a>
+          <button class="btn sm" data-action="undismiss" data-id="${d.id}">Restore</button></div>`).join("")}</div>` : "")}
+      ${setting("Feedback", "Opens GitHub (free account needed). Bug reports include your version and OS, nothing else.",
+        `<div class="row"><a class="btn" href="${feedbackLinks(st.version).bug}" target="_blank" rel="noopener">Report a bug</a>
           <a class="btn" href="${feedbackLinks(st.version).idea}" target="_blank" rel="noopener">Suggest a feature</a>
-          <a class="btn ghost" href="${feedbackLinks(st.version).waitlist}" target="_blank" rel="noopener">Vote for a phone app</a>
-        </div>
-      </section>
-      <section class="setting">
-        <h3>About</h3>
-        <dl class="kv"><dt>Version</dt><dd>${esc(st.version)} · ${esc(osName())}</dd><dt>Data file</dt><dd class="mono">${esc(st.db_path)}</dd><dt>Data</dt><dd>This product uses the TMDB API but is not endorsed or certified by TMDB.</dd>
-          <dt>Source</dt><dd><a href="https://github.com/Danetag/tv-tracker" target="_blank" rel="noopener">github.com/Danetag/tv-tracker</a> · MIT license</dd></dl>
-      </section>
+          <a class="btn ghost" href="${feedbackLinks(st.version).waitlist}" target="_blank" rel="noopener">Vote for a phone app</a></div>`)}
+      ${setting("About", "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+        `<dl class="kv"><dt>Version</dt><dd>${esc(st.version)} · ${esc(osName())}</dd><dt>Data file</dt><dd class="mono">${esc(st.db_path)}</dd>
+          <dt>Source</dt><dd><a href="https://github.com/Danetag/tv-tracker" target="_blank" rel="noopener">github.com/Danetag/tv-tracker</a> · MIT license</dd></dl>`)}
     </div>`;
 }
 // ---- Plex
 let plexFlow = null; // { state: "waiting" | "choose", servers? } while signing in
 // The panel every media server shares: what it does, whether it's in trouble, and its controls once connected
 function serverPanel(key, name, p, setup) {
-  const head = `<div class="row" style="align-items:flex-start"><div style="flex:1"><h3>${name}</h3>
-    <p style="margin:0">Episodes you finish in ${name} get checked off here automatically, every 15 minutes.</p></div>${p?.connected && p.error ? `<span class="pill">Needs attention</span>` : ""}</div>`;
-  if (!p?.connected) return head + setup();
+  const row = (control) => settingRow(name, `Episodes you finish in ${name} get checked off here automatically, every 15 minutes.`, control);
+  if (!p?.connected) return row(setup());
   const r = p.last_result;
   const line = p.running ? "Syncing…" : p.error ? `Last sync failed: ${p.error}`
     : p.last_sync ? `Last synced ${fmt.ago(p.last_sync)}${r ? ` · ${plural(r.episodes_marked, "episode")} marked${r.added ? `, ${plural(r.added, "show")} added` : ""}` : ""}`
     : "First sync starting…";
-  return head + `
-    <div class="row" style="margin-top:12px"><span style="flex:1"><b>${esc(p.server || name)}</b>${p.user ? ` <span class="faint">as ${esc(p.user)}</span>` : ""}
-      <span class="faint"> · ${esc(line)}</span></span>
-      <button class="btn" data-action="${key}-sync" ${p.running ? "disabled" : ""}>Sync ${name}</button>
-      <button class="btn ghost" data-action="${key}-disconnect">Disconnect</button></div>`;
+  return row(`
+    <p><b>${esc(p.server || name)}</b>${p.user ? ` as ${esc(p.user)}` : ""} · ${esc(line)}</p>
+    <div class="row"><button class="btn" data-action="${key}-sync" ${p.running ? "disabled" : ""}>Sync ${name}</button>
+      <button class="btn ghost" data-action="${key}-disconnect">Disconnect</button>${p.error ? `<span class="pill">Needs attention</span>` : ""}</div>`);
 }
 const plexSetting = (p) => serverPanel("plex", "Plex", p, plexSetup);
 function plexSetup() {
   if (plexFlow?.state === "waiting") return `
-    <div class="row" style="margin-top:12px"><span class="spin"></span><span style="flex:1">Approve TV Tracker in the Plex page that just opened in your browser.</span>
+    <div class="row"><span class="spin"></span><span style="flex:1">Approve TV Tracker in the Plex page that just opened in your browser.</span>
       <button class="btn ghost" data-action="plex-cancel">Cancel</button></div>`;
   if (plexFlow?.state === "choose") return `
-    <p style="margin-top:12px">Which server should TV Tracker read your plays from?</p>
+    <p>Which server should TV Tracker read your plays from?</p>
     <div class="row" style="flex-wrap:wrap">${plexFlow.servers.map((x) => `<button class="btn" data-action="plex-choose" data-id="${esc(x.id)}">${esc(x.name)}${x.owned ? "" : " (shared)"}</button>`).join("") || `<span class="faint">No Plex servers answered from this computer.</span>`}
       <button class="btn ghost" data-action="plex-cancel">Cancel</button></div>`;
   return `
-    <div class="row" style="margin-top:12px"><button class="btn primary" data-action="plex-signin">Sign in with Plex</button></div>
+    <div class="row"><button class="btn" data-action="plex-signin">Sign in with Plex</button></div>
     <details class="ob-details" style="margin-top:12px"><summary>Use a server address and token instead</summary>
       <form class="row" data-form="plex" style="margin-top:10px;flex-wrap:wrap">
         <input class="input" name="url" placeholder="http://192.168.1.20:32400" autocomplete="off" spellcheck="false" required style="flex:1;min-width:220px">
@@ -1658,11 +1629,11 @@ document.addEventListener("submit", async (e) => {
 
 // ---- Jellyfin
 const jellyfinSetting = (p) => serverPanel("jellyfin", "Jellyfin", p, () => `
-    <form class="row" data-form="jellyfin" style="margin-top:12px;flex-wrap:wrap">
+    <form class="row" data-form="jellyfin">
       <input class="input" name="url" placeholder="http://192.168.1.20:8096" autocomplete="off" spellcheck="false" required style="flex:2;min-width:220px">
       <input class="input" name="username" placeholder="Username" autocomplete="off" spellcheck="false" required style="flex:1;min-width:120px">
       <input class="input" name="password" type="password" placeholder="Password" autocomplete="off" style="flex:1;min-width:120px">
-      <button class="btn primary" type="submit">Connect Jellyfin</button>
+      <button class="btn" type="submit">Connect Jellyfin</button>
     </form>
     <p class="faint" style="font-size:11px;margin-top:8px">Your password goes only to your Jellyfin server, once. TV Tracker keeps the sign-in token it gets back, and Disconnect signs it out.</p>`);
 function repaintJellyfin(p) {
