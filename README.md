@@ -94,7 +94,7 @@ npm run serve           # or as a local web app at http://localhost:4321 (any OS
 ## Plex
 
 Settings → Plex → **Sign in with Plex** opens Plex's own sign-in page; approve TV Tracker and pick your server.
-From then on TV Tracker reads the server's play history every 15 minutes (and on **Sync now**), and checks off
+From then on TV Tracker reads the server's play history every 15 minutes (and on **Check Plex now**), and checks off
 every episode you finished, dated to when you watched it. The first sync brings in your whole Plex history.
 
 - Shows are matched by the TMDB, TVDB or IMDb ids Plex already has, falling back to the title.
@@ -107,7 +107,7 @@ every episode you finished, dated to when you watched it. The first sync brings 
 ## Jellyfin
 
 Settings → Jellyfin: enter your server's address (like `http://192.168.1.20:8096`), your username and password, then
-**Connect**. Like Plex, TV Tracker then reads your played episodes every 15 minutes (and on **Sync now**) and checks
+**Connect**. Like Plex, TV Tracker then reads your played episodes every 15 minutes (and on **Check Jellyfin now**) and checks
 them off, dated to when you watched them. The first sync brings in everything you've played.
 
 - Shows are matched by the TMDB, TVDB or IMDb ids Jellyfin already has, falling back to the title.

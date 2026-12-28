@@ -100,10 +100,14 @@ async function api(path, { method = "GET", body, signal } = {}) {
     opts.headers = { "Content-Type": "application/json" };
     opts.body = JSON.stringify(body ?? {});
   }
-  const r = await fetch(path, opts);
+  let r;
+  try { r = await fetch(path, opts); } catch (e) {
+    if (e.name === "AbortError") throw e;
+    throw new Error("TV Tracker stopped responding. Quit the app and open it again.");
+  }
   let data = null;
   try { data = await r.json(); } catch {}
-  if (!r.ok) throw Object.assign(new Error(data?.error || `${r.status} ${r.statusText}`), { status: r.status, code: data?.code, data });
+  if (!r.ok) throw Object.assign(new Error(data?.error || `TV Tracker hit an internal error (${r.status}). Quit the app and open it again.`), { status: r.status, code: data?.code, data });
   return data;
 }
 const post = (path, body) => api(path, { method: "POST", body });
@@ -217,11 +221,16 @@ const skelBlocks = (n, height) => `<div class="skel skel-block" style="height:${
 
 const upLink = (route, label) => `<a class="up-link" href="#${route}">${ICON.back}${label}</a>`;
 
+const keyProblem = (e) => e.code === "NO_KEY" || e.code === "BAD_KEY";
 function errorView(e) {
   if (e.code === "NO_KEY" || e.status === 412) {
     return `<div class="empty"><h3>Add your TMDB key to get started</h3>
       <p>TV Tracker gets show and episode data from TMDB. It needs a free API key.</p>
       <a class="btn primary" href="#settings">Open Settings</a></div>`;
+  }
+  if (e.code === "BAD_KEY") {
+    return `<div class="error-box"><h3>TMDB rejected your key</h3><p>It may have been deleted or replaced on themoviedb.org.</p>
+      <a class="btn primary" href="#settings">Change key</a></div>`;
   }
   return `<div class="error-box"><h3>Couldn't load this page</h3><p>${esc(e.message)}</p>
     <button class="btn" data-action="retry">Try again</button></div>`;
@@ -241,7 +250,8 @@ function toast(msg, { action, kind, timeout = 5000 } = {}) {
   if (all.length > 3) all[0].remove();
   setTimeout(close, timeout);
 }
-const fail = (e) => toast(e.message || String(e), { kind: "error" });
+const fail = (e) => toast(e.message || String(e), { kind: "error",
+  action: keyProblem(e) && !["settings", "welcome"].includes(current.route) ? { label: "Change key", fn: () => go("#settings") } : undefined });
 // a toast that stays up and updates, for long jobs (imports)
 function progressToast(msg) {
   const el = document.createElement("div");
@@ -447,7 +457,7 @@ function prefetchSoon() {
 
 let calDays = Number(localStorage.getItem("calDays")) || 90;
 function renderCalendar(_, t) {
-  swr([`/api/calendar?days=${calDays}`], t, paintCalendar, skelHead("Calendar") + `<section class="listing-day"><div class="skel" style="height:40px"></div><div class="listing">${skelBlocks(1, 76)}</div></section>`.repeat(6));
+  swr([`/api/calendar?days=${calDays}`], t, paintCalendar, skelHead("Calendar") + `<section class="cal-month"><h2><div class="skel" style="width:140px;height:22px"></div></h2>${`<section class="listing-day"><div class="skel" style="height:40px"></div><div class="listing">${skelBlocks(1, 76)}</div></section>`.repeat(6)}</section>`);
 }
 function paintCalendar(entries) {
   const head = `<header class="page-head"><div class="grow"><h1>Calendar</h1></div>
@@ -460,12 +470,13 @@ function paintCalendar(entries) {
   const byDay = new Map();
   for (const e of groupDrops(entries)) (byDay.get(e.air_date) || byDay.set(e.air_date, []).get(e.air_date)).push(e);
   const today = todayStr();
-  const days = [...byDay.entries()].map(([d, list]) => {
+  const months = new Map(); // "2027-01" -> its days
+  for (const [d, list] of byDay) {
     const dt = parseDay(d);
     const rel = fmt.rel(d);
     const dow = rel === "today" || rel === "tomorrow" ? rel : dt.toLocaleDateString(undefined, { weekday: "short" });
-    return `<section class="listing-day">
-      <div class="day-mark ${d === today ? "today" : ""}"><div class="dow">${esc(dow)}</div><div class="num">${dt.getDate()}</div><div class="mon">${esc(dt.toLocaleDateString(undefined, { month: "short", year: "numeric" }))}</div></div>
+    const html = `<section class="listing-day">
+      <div class="day-mark ${d === today ? "today" : ""}"><div class="dow">${esc(dow)}</div><div class="num">${dt.getDate()}</div></div>
       <div class="listing">${list.map((e) => `
         <div class="listing-row ${e.watched ? "watched" : ""}" data-go="#show/${e.show_id}" data-show="${e.show_id}" tabindex="0">
           ${img(e.poster, "", { w: 40, h: 60 })}
@@ -475,8 +486,11 @@ function paintCalendar(entries) {
           <div class="sub"><span>${esc(e.count > 1 ? `${e.count} episodes drop` : e.name || "TBA")}</span>${e.networks[0] ? `<span class="net">${esc(e.networks[0])}</span>` : ""}${e.runtime ? `<span class="net">${fmt.runtime(e.runtime)}</span>` : ""}</div>
         </div>`).join("")}</div>
     </section>`;
-  });
-  view.innerHTML = head + days.join("");
+    const m = d.slice(0, 7);
+    months.set(m, (months.get(m) || "") + html);
+  }
+  view.innerHTML = head + [...months].map(([m, html]) =>
+    `<section class="cal-month"><h2>${esc(parseDay(`${m}-01`).toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</h2>${html}</section>`).join("");
 }
 actions["cal-range"] = (b) => {
   calDays = Number(b.dataset.days);
@@ -576,7 +590,7 @@ actions["tidy-apply"] = async (b) => {
   if (!ids.length) return;
   if (what === "remove") {
     const ok = await ask({ title: `Remove ${plural(ids.length, "show")}?`, body: "Their watch history is deleted too, and they won't be recommended again (restore them from Settings → Hidden recommendations).",
-      actions: [{ label: "Cancel", value: false }, { label: "Remove", value: true, kind: "primary" }] });
+      actions: [{ label: "Cancel", value: false, kind: "ghost" }, { label: "Remove", value: true, kind: "primary" }] });
     if (!ok) return;
   }
   $$("[data-action=tidy-apply]").forEach((x) => (x.disabled = true));
@@ -1199,9 +1213,8 @@ async function markEpisodes(targets, watched, label) {
     commitShowCache(r);
     if (S.show === show) repaintShowParts();
     const msg = list.length > targets.length || !label ? `${watched ? "Watched" : "Unmarked"} ${plural(r.changed.length, "episode")}` : label;
-    toast(msg, r.changed.length ? {
-      action: { label: "Undo", fn: () => markEpisodesRaw(show, r.changed, !watched) },
-    } : {});
+    // one episode: its checkbox says it all, and clicking it again undoes it
+    if (r.changed.length > 1) toast(msg, { action: { label: "Undo", fn: () => markEpisodesRaw(show, r.changed, !watched) } });
   } catch (e) {
     setLocalWatched(list, !watched);
     repaintShowParts();
@@ -1270,15 +1283,15 @@ actions["show-status"] = async (b) => {
       const hide = await ask({
         title: `Dropped ${s.name}`,
         body: (showProgress().watched ? "" : "Tip: mark the episodes you did watch below so your history and stats stay accurate. ") +
-          "Recommendations will steer away from shows like it. Also hide the shows TMDB recommends because of it?",
+          "Recommendations will steer away from shows like it. Also hide similar shows?",
         actions: [{ label: "Keep them", value: false, kind: "ghost" }, { label: "Hide them", value: true, kind: "primary" }],
       });
       if (hide) {
         const r2 = await post(`/api/shows/${s.id}/dismiss-related`);
         cache.delete("/api/recommendations");
-        toast(`Dropped ${s.name} · hid ${plural(r2.hidden, "related show")}`);
-      } else toast(`Dropped ${s.name}`);
-    } else toast({ following: `Following ${s.name}`, interested: `Saved ${s.name} as interested`, archived: `Archived ${s.name}` }[status]);
+        toast(`Hid ${plural(r2.hidden, "similar show")}`);
+      }
+    }
   } catch (e) { b.disabled = false; fail(e); }
 };
 actions["show-remove"] = async () => {
@@ -1339,7 +1352,7 @@ function paintStats(st, lib, history) {
       <div class="side-card"><h3>Most watched</h3><div class="rank">${st.top_shows.map((s) => `
         <div class="rank-row" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">${img(s.poster, "", { w: 30, h: 45 })}
           <div><div class="t">${esc(s.name)}</div><div class="bar"><i style="width:${(s.episodes / maxTop) * 100}%"></i></div></div>
-          <span class="n">${plural(s.episodes, "ep")} · ${Math.round(s.minutes / 60)}h</span></div>`).join("")}</div></div>
+          <span class="n">${plural(s.episodes, "ep")}</span><span class="n">${fmt.n(Math.round(s.minutes / 60))}h</span></div>`).join("")}</div></div>
       <div class="side-card"><h3>Top genres</h3><dl class="facts-list counts">${st.top_genres.map((g) => `<div><dt>${esc(g.name)}</dt><dd>${fmt.n(g.n)}</dd></div>`).join("")}</dl></div>
     </div>
     <h2 class="section">History</h2>
@@ -1399,7 +1412,7 @@ async function paintYear(d) {
         <div class="rank">${d.top_shows.map((s) => `
           <div class="rank-row" data-go="#show/${s.id}" data-show="${s.id}" tabindex="0">${img(s.poster, "", { w: 30, h: 45 })}
             <div><div class="t">${esc(s.name)}</div><div class="bar"><i style="width:${(s.minutes / d.top_shows[0].minutes) * 100}%"></i></div></div>
-            <span class="n">${plural(s.episodes, "ep")} · ${Math.round(s.minutes / 60)}h</span></div>`).join("")}</div>
+            <span class="n">${plural(s.episodes, "ep")}</span><span class="n">${fmt.n(Math.round(s.minutes / 60))}h</span></div>`).join("")}</div>
         <dl class="facts-list">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
         ${note}
       </div>
@@ -1502,16 +1515,16 @@ function paintSettings(st, dismissed) {
   view.innerHTML = `
     <header class="page-head"><div class="grow"><h1>Settings</h1></div></header>
     <div class="settings">
-      ${setting(st.has_key ? "TMDB API key" : "Connect TMDB",
+      ${setting(st.has_key ? "TMDB key" : "Connect TMDB",
         st.has_key ? `Using key ending in <span class="mono">${esc(st.key_hint.slice(-4))}</span>. Paste a new one to replace it.`
-          : `Show, episode and air-date data comes from TMDB. Create a free key at themoviedb.org → Settings → API, then paste the “API Key” (v3) here.`,
+          : `Show, episode and air-date data comes from TMDB. Create a free key at themoviedb.org → Settings → API, then paste the “API Key” here.`,
         `<form class="row" data-form="key">
-          <input class="input" name="key" type="password" placeholder="Paste your TMDB v3 API key" autocomplete="off" spellcheck="false" required>
+          <input class="input" name="key" type="password" placeholder="Paste your TMDB key" autocomplete="off" spellcheck="false" required>
           <button class="btn ${st.has_key ? "" : "primary"}" type="submit">Save key</button>
           ${st.has_key ? "" : `<a class="btn ghost" href="#welcome/tmdb">Step-by-step guide</a>`}
         </form>`)}
-      ${setting("Library sync", "Episodes and air dates refresh every hour.",
-        `<div class="row"><button class="btn" data-action="sync-now" ${sync.running ? "disabled" : ""}>Refresh shows</button>
+      ${setting("Show updates", "New episodes and air dates are checked every hour.",
+        `<div class="row"><button class="btn" data-action="sync-now" ${sync.running ? "disabled" : ""}>Update shows</button>
           <span class="faint" id="settings-sync">${esc(syncLabel(sync))}</span></div>`)}
       ${setting("Region", "Sets the streaming services in “Where to watch”.",
         dropdown("region", REGIONS.map((r) => [r, regionName(r)]).sort((a, b) => a[1].localeCompare(b[1])), st.region, { label: "Region" }))}
@@ -1531,11 +1544,11 @@ function paintSettings(st, dismissed) {
           <button class="btn sm ghost" data-action="seen" data-id="${d.id}" title="Already watched it: counts as a show you like">Seen it</button>
           <button class="btn sm" data-action="undismiss" data-id="${d.id}">Restore</button></div>`).join("")}</div>` : "")}
       ${setting("Feedback", "Opens GitHub (free account needed). Bug reports include your version and OS, nothing else.",
-        `<div class="row"><a class="btn" href="${feedbackLinks(st.version).bug}" target="_blank" rel="noopener">Report a bug</a>
-          <a class="btn" href="${feedbackLinks(st.version).idea}" target="_blank" rel="noopener">Suggest a feature</a>
-          <a class="btn ghost" href="${feedbackLinks(st.version).waitlist}" target="_blank" rel="noopener">Vote for a phone app</a></div>`)}
+        `<div class="row"><a class="btn" href="${feedbackLinks(st.version).bug}" target="_blank" rel="noopener">Report a bug${ICON.ext}</a>
+          <a class="btn" href="${feedbackLinks(st.version).idea}" target="_blank" rel="noopener">Suggest a feature${ICON.ext}</a>
+          <a class="btn ghost" href="${feedbackLinks(st.version).waitlist}" target="_blank" rel="noopener">Vote for a phone app${ICON.ext}</a></div>`)}
       ${setting("About", "This product uses the TMDB API but is not endorsed or certified by TMDB.",
-        `<dl class="kv"><dt>Version</dt><dd>${esc(st.version)} · ${esc(osName())}</dd><dt>Data file</dt><dd class="mono">${esc(st.db_path)}</dd>
+        `<dl class="kv"><dt>Version</dt><dd>${esc(st.version)} · ${esc(osName())}</dd><dt>Your data</dt><dd class="mono">${esc(st.db_path)}</dd>
           <dt>Source</dt><dd><a href="https://github.com/Danetag/tv-tracker" target="_blank" rel="noopener">github.com/Danetag/tv-tracker</a> · MIT license</dd></dl>`)}
     </div>`;
 }
@@ -1546,12 +1559,12 @@ function serverPanel(key, name, p, setup) {
   const row = (control) => settingRow(name, `Episodes you finish in ${name} get checked off here automatically, every 15 minutes.`, control);
   if (!p?.connected) return row(setup());
   const r = p.last_result;
-  const line = p.running ? "Syncing…" : p.error ? `Last sync failed: ${p.error}`
-    : p.last_sync ? `Last synced ${fmt.ago(p.last_sync)}${r ? ` · ${plural(r.episodes_marked, "episode")} marked${r.added ? `, ${plural(r.added, "show")} added` : ""}` : ""}`
-    : "First sync starting…";
+  const line = p.running ? "Checking what you watched…" : p.error ? p.error
+    : p.last_sync ? `Checked ${fmt.ago(p.last_sync)}${r ? ` · ${plural(r.episodes_marked, "episode")} marked${r.added ? `, ${plural(r.added, "show")} added` : ""}` : ""}`
+    : "Reading your watch history…";
   return row(`
     <p><b>${esc(p.server || name)}</b>${p.user ? ` as ${esc(p.user)}` : ""} · ${esc(line)}</p>
-    <div class="row"><button class="btn" data-action="${key}-sync" ${p.running ? "disabled" : ""}>Sync ${name}</button>
+    <div class="row"><button class="btn" data-action="${key}-sync" ${p.running ? "disabled" : ""}>Check ${name} now</button>
       <button class="btn ghost" data-action="${key}-disconnect">Disconnect</button>${p.error ? `<span class="pill">Needs attention</span>` : ""}</div>`);
 }
 const plexSetting = (p) => serverPanel("plex", "Plex", p, plexSetup);
@@ -1595,7 +1608,7 @@ actions["plex-signin"] = async (b) => {
       if (r.status === "waiting") continue;
       if (r.status === "choose") { plexFlow = { state: "choose", servers: r.servers }; return repaintPlex({}); }
       plexFlow = null;
-      if (r.status === "connected") { toast(`Connected to ${r.server}. Importing your Plex history…`); return refreshPlex(); }
+      if (r.status === "connected") return refreshPlex();
       break; // expired
     }
     if (plexPoll === run) { plexFlow = null; repaintPlex({}); toast("The Plex sign-in timed out. Try again.", { kind: "error" }); }
@@ -1603,17 +1616,17 @@ actions["plex-signin"] = async (b) => {
 };
 actions["plex-cancel"] = () => { plexPoll++; plexFlow = null; repaintPlex({}); };
 actions["plex-choose"] = async (b) => {
-  try { const p = await post("/api/plex/server", { id: b.dataset.id }); plexFlow = null; repaintPlex(p); toast(`Connected to ${p.server}. Importing your Plex history…`); }
+  try { const p = await post("/api/plex/server", { id: b.dataset.id }); plexFlow = null; repaintPlex(p); }
   catch (e) { fail(e); }
 };
 actions["plex-sync"] = async (b) => {
   b.disabled = true;
-  try { const p = await post("/api/plex/sync"); repaintPlex(p); const r = p.last_result; toast(r?.episodes_marked ? `Marked ${plural(r.episodes_marked, "episode")} from Plex` : "Up to date with Plex"); }
+  try { repaintPlex(await post("/api/plex/sync")); }
   catch (e) { fail(e); refreshPlex(); }
 };
 actions["plex-disconnect"] = async () => {
   const ok = await ask({ title: "Disconnect Plex?", body: "TV Tracker stops reading your Plex plays. Episodes already marked stay marked.",
-    actions: [{ label: "Cancel", value: false }, { label: "Disconnect", value: true, kind: "primary" }] });
+    actions: [{ label: "Cancel", value: false, kind: "ghost" }, { label: "Disconnect", value: true, kind: "primary" }] });
   if (!ok) return;
   try { repaintPlex(await api("/api/plex", { method: "DELETE" })); } catch (e) { fail(e); }
 };
@@ -1623,7 +1636,7 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = form.querySelector("button");
   btn.disabled = true;
-  try { const p = await post("/api/plex/connect", { url: form.url.value, token: form.token.value }); repaintPlex(p); toast(`Connected to ${p.server}. Importing your Plex history…`); }
+  try { const p = await post("/api/plex/connect", { url: form.url.value, token: form.token.value }); repaintPlex(p); }
   catch (err) { fail(err); btn.disabled = false; }
 });
 
@@ -1635,7 +1648,7 @@ const jellyfinSetting = (p) => serverPanel("jellyfin", "Jellyfin", p, () => `
       <input class="input" name="password" type="password" placeholder="Password" autocomplete="off" style="flex:1;min-width:120px">
       <button class="btn" type="submit">Connect Jellyfin</button>
     </form>
-    <p class="faint" style="font-size:11px;margin-top:8px">Your password goes only to your Jellyfin server, once. TV Tracker keeps the sign-in token it gets back, and Disconnect signs it out.</p>`);
+    <p class="faint" style="font-size:11px;margin-top:8px">Your password goes only to your Jellyfin server and isn't saved. Disconnect signs TV Tracker out.</p>`);
 function repaintJellyfin(p) {
   const el = $("#jellyfin-setting");
   if (el) el.innerHTML = jellyfinSetting(p);
@@ -1643,12 +1656,12 @@ function repaintJellyfin(p) {
 const refreshJellyfin = () => api("/api/jellyfin").then(repaintJellyfin).catch(() => {});
 actions["jellyfin-sync"] = async (b) => {
   b.disabled = true;
-  try { const p = await post("/api/jellyfin/sync"); repaintJellyfin(p); const r = p.last_result; toast(r?.episodes_marked ? `Marked ${plural(r.episodes_marked, "episode")} from Jellyfin` : "Up to date with Jellyfin"); }
+  try { repaintJellyfin(await post("/api/jellyfin/sync")); }
   catch (e) { fail(e); refreshJellyfin(); }
 };
 actions["jellyfin-disconnect"] = async () => {
   const ok = await ask({ title: "Disconnect Jellyfin?", body: "TV Tracker stops reading your Jellyfin plays. Episodes already marked stay marked.",
-    actions: [{ label: "Cancel", value: false }, { label: "Disconnect", value: true, kind: "primary" }] });
+    actions: [{ label: "Cancel", value: false, kind: "ghost" }, { label: "Disconnect", value: true, kind: "primary" }] });
   if (!ok) return;
   try { repaintJellyfin(await api("/api/jellyfin", { method: "DELETE" })); } catch (e) { fail(e); }
 };
@@ -1660,7 +1673,7 @@ document.addEventListener("submit", async (e) => {
   btn.disabled = true;
   try {
     const p = await post("/api/jellyfin/connect", { url: form.url.value, username: form.username.value, password: form.password.value });
-    repaintJellyfin(p); toast(`Connected to ${p.server}. Importing your Jellyfin history…`);
+    repaintJellyfin(p);
   } catch (err) { fail(err); btn.disabled = false; }
 });
 
@@ -1669,7 +1682,7 @@ async function importFile(file) {
   const text = await file.text();
   let body;
   try { body = /^\s*[[{]/.test(text) ? (() => { const j = JSON.parse(text); return { shows: Array.isArray(j) ? j : j.shows }; })() : { csv: text }; }
-  catch { throw new Error("That file isn't valid JSON."); }
+  catch { throw new Error("That .json file can't be read: it's damaged or incomplete. Export it again, or use a CSV."); }
   const run = async (payload, label) => {
     const pt = progressToast(`Reading ${label}…`);
     // the server reports progress over the live-updates stream
@@ -1701,9 +1714,9 @@ changeHandlers["import-file"] = async (el) => {
 };
 
 function syncLabel(s) {
-  if (s.running) return `Syncing ${s.done}/${s.total}…`;
-  if (s.lastRun) return `Last synced ${fmt.ago(s.lastRun)}${s.error ? ` · last error: ${s.error}` : ""}`;
-  return "Not synced yet";
+  if (s.running) return `Updating ${s.done} of ${plural(s.total, "show")}…`;
+  if (s.lastRun) return `Updated ${fmt.ago(s.lastRun)}${s.error ? `. Some shows failed: ${s.error}` : ""}`;
+  return "Not updated yet";
 }
 document.addEventListener("submit", async (e) => {
   const form = e.target.closest("[data-form=key]");
@@ -1713,14 +1726,16 @@ document.addEventListener("submit", async (e) => {
   btn.disabled = true;
   try {
     await post("/api/settings", { tmdb_api_key: form.key.value });
-    toast("TMDB key saved. Syncing your library…");
+    toast("TMDB key saved");
     cache.clear();
     route();
   } catch (err) { fail(err); btn.disabled = false; }
 });
-changeHandlers.region = (el) => post("/api/settings", { region: el.value }).then(() => toast(`Region set to ${el.value}`)).catch(fail);
+// the control already moved: put it back
+const settingFailed = (e) => { fail(e); route(); };
+changeHandlers.region = (el) => post("/api/settings", { region: el.value }).catch(settingFailed);
 changeHandlers.year = (el) => go(`#year/${el.value}`);
-changeHandlers.notify = (el) => post("/api/settings", { notify: el.checked }).catch(fail);
+changeHandlers.notify = (el) => post("/api/settings", { notify: el.checked }).catch(settingFailed);
 changeHandlers.restore = async (el) => {
   const file = el.files[0];
   if (!file) return;
@@ -1730,12 +1745,12 @@ changeHandlers.restore = async (el) => {
     toast(`Imported ${plural(r.shows, "new show")} and ${plural(r.watched, "watched episode")}`);
     cache.clear();
     route();
-  } catch (err) { fail(err instanceof SyntaxError ? new Error("That file isn't valid JSON.") : err); }
+  } catch (err) { fail(err instanceof SyntaxError ? new Error("That isn't a TV Tracker backup. Choose the .json file you got from Export backup.") : err); }
   el.value = "";
 };
 actions["sync-now"] = async (b) => {
   b.disabled = true;
-  try { await post("/api/sync", { force: true }); toast("Refreshing every show from TMDB…"); } catch (e) { fail(e); b.disabled = false; }
+  try { await post("/api/sync", { force: true }); } catch (e) { fail(e); b.disabled = false; }
 };
 actions.undismiss = async (b) => {
   try {
@@ -1743,7 +1758,6 @@ actions.undismiss = async (b) => {
     passedIds.delete(Number(b.dataset.id));
     b.closest(".mini-row").remove();
     cache.delete("/api/recommendations");
-    toast("Restored to recommendations");
   } catch (e) { fail(e); }
 };
 
@@ -1753,9 +1767,9 @@ let lastSync = null;
 function paintSync(s) {
   const el = $("#sync-status");
   if (s.running) {
-    el.innerHTML = `Syncing ${s.done}/${s.total}<div class="bar"><i style="width:${s.total ? (s.done / s.total) * 100 : 0}%"></i></div>`;
+    el.innerHTML = `Updating ${s.done} of ${s.total}<div class="bar"><i style="width:${s.total ? (s.done / s.total) * 100 : 0}%"></i></div>`;
   } else {
-    el.textContent = s.lastRun ? `Synced ${fmt.ago(s.lastRun)}` : "";
+    el.textContent = s.lastRun ? `Updated ${fmt.ago(s.lastRun)}` : "";
   }
   const st = $("#settings-sync");
   if (st) st.textContent = syncLabel(s);
@@ -1831,16 +1845,14 @@ const testCard = `<div class="ob-tv" aria-hidden="true">
       <rect x="90" y="128" width="220" height="190" fill="#ffb547"/>
       <rect x="90" y="128" width="220" height="190" fill="url(#tv-scan)"/>
       <path d="M90 128h140c-58 20-104 66-140 130z" fill="#fff" opacity=".16"/>
-      <rect class="ob-tv-off" x="90" y="128" width="220" height="190" fill="#1a120b"/>
     </g>
-    <g class="ob-tick">
+    <g>
       <circle cx="200" cy="223" r="38" fill="#0e1120"/>
       <path d="M184 224l11 11 22-24" fill="none" stroke="#ffb547" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
     </g>
   </svg></div>`;
 
 function renderWelcome(step) {
-  view.classList.remove("fade-in"); void view.offsetWidth; view.classList.add("fade-in");
   main.scrollTop = 0;
   if (step === "tmdb") return paintObTmdb();
   if (step === "shows") return paintObShows();
@@ -1925,7 +1937,7 @@ async function obSubmitKey() {
   } finally { obChecking = false; }
 }
 actions["ob-copy"] = async (b) => {
-  try { await navigator.clipboard.writeText(b.dataset.text); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1400); } catch { toast("Couldn't copy"); }
+  try { await navigator.clipboard.writeText(b.dataset.text); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1400); } catch { toast("Couldn't copy. Select the text and copy it yourself.", { kind: "error" }); }
 };
 
 const obPicked = new Map(); // id -> name, shows added during onboarding
@@ -2027,7 +2039,7 @@ function paintObDone() {
 
 window.tvt = {
   focusSearch: () => { searchInput.focus(); searchInput.select(); },
-  syncNow: () => post("/api/sync", { force: true }).then(() => toast("Refreshing every show from TMDB…")).catch(fail),
+  syncNow: () => post("/api/sync", { force: true }).then(() => toast("Updating every show…")).catch(fail),
 };
 document.addEventListener("keydown", (e) => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);

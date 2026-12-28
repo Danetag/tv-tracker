@@ -43,11 +43,11 @@ async function plexFetch(url, { token, method = "GET", timeout = 15000 } = {}) {
   try {
     res = await fetch(url, { method, headers: headers(token), signal: AbortSignal.timeout(timeout) });
   } catch (e) {
-    throw fail(502, e.name === "TimeoutError" ? "Plex didn't answer in time." : `Can't reach Plex (${e.cause?.code || e.message}).`);
+    throw fail(502, e.name === "TimeoutError" ? "Plex didn't answer in time. Check that the server is on." : "Can't reach Plex. Check that the server is on and the address is right.");
   }
-  if (res.status === 401) throw fail(401, "Plex rejected the token. Sign in again.");
+  if (res.status === 401) throw fail(401, "Plex didn't accept the sign-in. Check the token, or sign in with Plex again.");
   if (res.status === 403) throw fail(403, "This Plex account can't read the server's play history (only the server owner can).");
-  if (!res.ok) throw fail(502, `Plex answered ${res.status}.`);
+  if (!res.ok) throw fail(502, `Plex answered with an error (${res.status}). Try again in a few minutes.`);
   return res.status === 204 ? {} : res.json();
 }
 const server = (path) => {

@@ -46,10 +46,10 @@ async function jfFetch(base, path, { token, method = "GET", body, timeout = 1500
       signal: AbortSignal.timeout(timeout),
     });
   } catch (e) {
-    throw fail(502, e.name === "TimeoutError" ? "Jellyfin didn't answer in time." : `Can't reach Jellyfin (${e.cause?.code || e.message}).`);
+    throw fail(502, e.name === "TimeoutError" ? "Jellyfin didn't answer in time. Check that the server is on." : "Can't reach Jellyfin. Check that the server is on and the address is right.");
   }
-  if (res.status === 401) throw fail(401, token ? "Jellyfin rejected the sign-in. Connect again." : "Wrong username or password.");
-  if (!res.ok) throw fail(502, `Jellyfin answered ${res.status}.`);
+  if (res.status === 401) throw fail(401, token ? "Jellyfin signed TV Tracker out. Disconnect, then connect again." : "Wrong username or password.");
+  if (!res.ok) throw fail(502, `Jellyfin answered with an error (${res.status}). Try again in a few minutes.`);
   const text = await res.text();
   return text ? JSON.parse(text) : {};
 }

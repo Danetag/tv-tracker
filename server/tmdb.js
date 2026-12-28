@@ -37,7 +37,7 @@ async function limited(fn) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function tmdbFetch(path, params = {}) {
-  if (!hasKey()) throw Object.assign(new Error("Add your TMDB API key in Settings."), { code: "NO_KEY" });
+  if (!hasKey()) throw Object.assign(new Error("Add your TMDB key in Settings."), { code: "NO_KEY" });
   const url = new URL(BASE + path);
   // TMDB's settings page shows two credentials: the short v3 "API Key" and the long
   // v4 "API Read Access Token" (a JWT). Accept either, so pasting the wrong one still works.
@@ -47,7 +47,10 @@ async function tmdbFetch(path, params = {}) {
   else url.searchParams.set("api_key", key);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   for (let attempt = 0; ; attempt++) {
-    const res = await limited(() => fetch(url, { headers, signal: AbortSignal.timeout(12_000) }));
+    const res = await limited(() => fetch(url, { headers, signal: AbortSignal.timeout(12_000) })).catch((e) => {
+      throw new Error(e.name === "TimeoutError" ? "TMDB is taking too long to answer. Try again in a minute."
+        : "Can't reach TMDB. Check your internet connection and try again.", { cause: e });
+    });
     if (res.ok) return res.json();
     if ((res.status === 429 || res.status >= 500) && attempt < 3) {
       const retryAfter = Number(res.headers.get("retry-after")) || 0;
@@ -55,8 +58,14 @@ async function tmdbFetch(path, params = {}) {
       continue;
     }
     const body = await res.text().catch(() => "");
-    const err = new Error(res.status === 401 ? "TMDB rejected the API key. Check it in Settings." : `TMDB ${path} → ${res.status} ${body.slice(0, 160)}`);
+    const err = new Error(
+      res.status === 401 ? "TMDB rejected your key. Paste a new one in Settings."
+      : res.status === 404 ? "TMDB doesn't have this anymore. It may have been removed or merged with another show."
+      : res.status === 429 ? "TMDB is getting too many requests. Wait a minute and try again."
+      : `TMDB is having problems (error ${res.status}). Try again in a few minutes.`);
     err.status = res.status;
+    if (res.status === 401) err.code = "BAD_KEY";
+    err.detail = `${path}: ${body.slice(0, 160)}`;
     throw err;
   }
 }
