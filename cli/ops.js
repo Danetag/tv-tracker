@@ -146,7 +146,7 @@ const ops = [
   },
   {
     name: "explore",
-    description: "Trending, popular and top-rated shows (minus what you have or passed on).",
+    description: "Trending shows, what's popular on each streaming platform, and top-rated shows (minus what you have or passed on).",
     run: async () => {
       const e = await get("/api/explore");
       return { trending: e.trending.map(listItem), popular: e.popular.map(listItem), top_rated: e.top_rated.map(listItem) };
@@ -315,6 +315,15 @@ const ops = [
     run: async ({ action = "status" }) => {
       const p = action === "sync" ? await post("/api/jellyfin/sync", {}) : await get("/api/jellyfin");
       return { connected: p.connected, server: p.server, user: p.user, last_sync: p.last_sync ? new Date(p.last_sync).toISOString() : null, last_result: p.last_result, error: p.error };
+    },
+  },
+  {
+    name: "putio",
+    description: "put.io connection: status (default), or sync: check put.io for newly played episodes now and mark them watched (normally automatic every 15 minutes). Connect put.io in the app's Settings.",
+    params: { action: { type: "string", enum: ["status", "sync"] } },
+    run: async ({ action = "status" }) => {
+      const p = action === "sync" ? await post("/api/putio/sync", {}) : await get("/api/putio");
+      return { connected: p.connected, user: p.user, last_sync: p.last_sync ? new Date(p.last_sync).toISOString() : null, last_result: p.last_result, error: p.error };
     },
   },
   {

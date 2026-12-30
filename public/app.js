@@ -775,7 +775,7 @@ function renderExplore(_, t) {
            <div id="older" hidden><h2 class="section">Older shows you may have missed</h2><div id="recs">${skel}</div></div>`
         : `<h2 class="section">Recommended for you</h2><div id="recs">${skel}</div><div id="soon-recs"></div>`}
       ${shelf("Trending this week", data.trending)}
-      ${shelf("Popular right now", data.popular)}
+      ${shelf("Popular on streaming", data.popular)}
       ${shelf("Highest rated", data.top_rated)}`;
     loadRecs(t);
     loadSoon(t);
@@ -820,7 +820,7 @@ function discoverCard(s, { dismiss = false } = {}) {
     ${img(s.poster, s.name, { name: s.name }).replace(/<\/div>$/, `${statusBadge}${x}${acts}</div>`)}
     <div class="name">${esc(s.name)}</div>
     ${unaired ? "" : s.is_new ? `<div class="sub">Premiered ${esc(fmt.rel(s.first_air_date))}</div>` : ""}
-    ${s.because ? `<div class="because">Because you watched ${esc(s.because)}</div>` : s.because_label ? `<div class="because">${esc(s.because_label)}</div>` : unaired || s.is_new ? "" : `<div class="sub">${[esc(year), rating].filter(Boolean).join(" · ")}</div>`}
+    ${s.because ? `<div class="because">Because you watched ${esc(s.because)}</div>` : s.because_label ? `<div class="because">${esc(s.because_label)}</div>` : unaired || s.is_new ? "" : `<div class="sub">${[esc(s.platform || year), rating].filter(Boolean).join(" · ")}</div>`}
   </div>`;
 }
 // Not out yet, but looks like your taste. Following one puts it in the Calendar, then in Up next when it premieres
@@ -1532,6 +1532,7 @@ function paintSettings(st, dismissed) {
         `<label class="toggle"><input type="checkbox" data-change="notify" ${st.notify ? "checked" : ""} aria-label="Airing-today notification"><i></i></label>`)}
       <section class="setting" id="plex-setting">${plexSetting(st.plex)}</section>
       <section class="setting" id="jellyfin-setting">${jellyfinSetting(st.jellyfin)}</section>
+      <section class="setting" id="putio-setting">${putioSetting(st.putio)}</section>
       ${setting("Import from another app", `A list from TV Time, Trakt or a spreadsheet (CSV or JSON), or your Netflix viewing history: on netflix.com, go to
           Account → Profiles → Viewing activity, then <b>Download all</b>. Shows you already track keep their status.`,
         `<label class="btn">Import a file…<input type="file" accept=".csv,.json,text/csv,application/json" data-change="import-file" hidden></label>`)}
@@ -1555,7 +1556,7 @@ function paintSettings(st, dismissed) {
 // ---- Plex
 let plexFlow = null; // { state: "waiting" | "choose", servers? } while signing in
 // The panel every media server shares: what it does, whether it's in trouble, and its controls once connected
-function serverPanel(key, name, p, setup) {
+function serverPanel(key, name, p, setup, note = "") {
   const row = (control) => settingRow(name, `Episodes you finish in ${name} get checked off here automatically, every 15 minutes.`, control);
   if (!p?.connected) return row(setup());
   const r = p.last_result;
@@ -1565,7 +1566,8 @@ function serverPanel(key, name, p, setup) {
   return row(`
     <p><b>${esc(p.server || name)}</b>${p.user ? ` as ${esc(p.user)}` : ""} · ${esc(line)}</p>
     <div class="row"><button class="btn" data-action="${key}-sync" ${p.running ? "disabled" : ""}>Check ${name} now</button>
-      <button class="btn ghost" data-action="${key}-disconnect">Disconnect</button>${p.error ? `<span class="pill">Needs attention</span>` : ""}</div>`);
+      <button class="btn ghost" data-action="${key}-disconnect">Disconnect</button>${p.error ? `<span class="pill">Needs attention</span>` : ""}</div>
+    ${p.connected && note ? `<p class="faint" style="font-size:11px;margin-top:8px">${esc(note)}</p>` : ""}`);
 }
 const plexSetting = (p) => serverPanel("plex", "Plex", p, plexSetup);
 function plexSetup() {
@@ -1675,6 +1677,42 @@ document.addEventListener("submit", async (e) => {
     const p = await post("/api/jellyfin/connect", { url: form.url.value, username: form.username.value, password: form.password.value });
     repaintJellyfin(p);
   } catch (err) { fail(err); btn.disabled = false; }
+});
+
+// ---- put.io
+const putioNote = (p) => p?.remembers === false ? "put.io isn't remembering what you watch. Turn on resuming videos in put.io's settings."
+  : p?.last_result?.skipped?.length ? `No matching show found for: ${p.last_result.skipped.join(", ")}` : "";
+const putioSetting = (p) => serverPanel("putio", "put.io", p, () => `
+    <form class="row" data-form="putio">
+      <input class="input" name="token" type="password" placeholder="put.io OAuth token" autocomplete="off" spellcheck="false" required style="flex:1;min-width:220px">
+      <button class="btn" type="submit">Connect put.io</button>
+      <a class="btn ghost" href="https://app.put.io/oauth" target="_blank" rel="noopener">Get a token${ICON.ext}</a>
+    </form>
+    <p class="faint" style="font-size:11px;margin-top:8px">On put.io's API page, create an app, then click its key icon to see the token. TV Tracker only reads your files and never changes them.</p>`, putioNote(p));
+function repaintPutio(p) {
+  const el = $("#putio-setting");
+  if (el) el.innerHTML = putioSetting(p);
+}
+const refreshPutio = () => api("/api/putio").then(repaintPutio).catch(() => {});
+actions["putio-sync"] = async (b) => {
+  b.disabled = true;
+  try { repaintPutio(await post("/api/putio/sync")); }
+  catch (e) { fail(e); refreshPutio(); }
+};
+actions["putio-disconnect"] = async () => {
+  const ok = await ask({ title: "Disconnect put.io?", body: "TV Tracker forgets your token and stops reading what you watch. Episodes already marked stay marked.",
+    actions: [{ label: "Cancel", value: false, kind: "ghost" }, { label: "Disconnect", value: true, kind: "primary" }] });
+  if (!ok) return;
+  try { repaintPutio(await api("/api/putio", { method: "DELETE" })); } catch (e) { fail(e); }
+};
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest("[data-form=putio]");
+  if (!form) return;
+  e.preventDefault();
+  const btn = form.querySelector("button");
+  btn.disabled = true;
+  try { repaintPutio(await post("/api/putio/connect", { token: form.token.value })); }
+  catch (err) { fail(err); btn.disabled = false; }
 });
 
 // ---- importing files (settings + onboarding): CSV/JSON lists and Netflix history
@@ -1798,6 +1836,7 @@ function connectEvents() {
   es.addEventListener("library", softRefresh);
 es.addEventListener("plex", (e) => { if (!plexFlow) repaintPlex(JSON.parse(e.data)); });
 es.addEventListener("jellyfin", (e) => repaintJellyfin(JSON.parse(e.data)));
+es.addEventListener("putio", (e) => repaintPutio(JSON.parse(e.data)));
   es.addEventListener("show", (e) => {
     const { id } = JSON.parse(e.data);
     if (current.route === "show" && Number(current.arg) === id && !dialog.open) {

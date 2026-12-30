@@ -1,5 +1,5 @@
 // Bulk import: the one way data comes in from anywhere else (CSV/JSON files,
-// Netflix viewing history, Plex, agents via the CLI/MCP). Sources convert their
+// Netflix viewing history, Plex, put.io, agents via the CLI/MCP). Sources convert their
 // data into rows; this resolves each row to a TMDB show and marks episodes.
 //
 // row: { tmdb_id | tvdb_id | imdb_id | title, year?, status?, progress?, episodes?, watched_at? }
@@ -25,6 +25,8 @@ const onlyTried = (marks, airedCount, now = Date.now()) => {
 };
 const epKey = (s, e) => s * 100000 + e;
 const norm = (t) => String(t || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+// "Greys Anatomy" and "Grey's Anatomy" are the same title: compare without spaces
+const sameTitle = (a, b) => !!norm(a) && norm(a).replace(/ /g, "") === norm(b).replace(/ /g, "");
 const sqlTime = (d) => d.toISOString().slice(0, 19).replace("T", " ");
 
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
@@ -57,15 +59,26 @@ async function resolveShow(r) {
     const want = norm(r.title), y = Number(r.year);
     const res = (await tmdb.search(String(r.title))).results || [];
     const score = (x) =>
-      (norm(x.name) === want || norm(x.original_name) === want ? 100 : norm(x.name).startsWith(want) ? 10 : 0) +
+      (sameTitle(x.name, want) || sameTitle(x.original_name, want) ? 100 : norm(x.name).startsWith(want) ? 10 : 0) +
       (y && Number((x.first_air_date || "").slice(0, 4)) === y ? 50 : 0) +
       Math.log10((x.vote_count || 0) + 1);
     const best = res.slice(0, 10).sort((a, b) => score(b) - score(a))[0];
     // a title-only guess (e.g. a Netflix row that may be a movie) must match exactly
-    if (best && r.exact_title && score(best) < 100) return null;
+    if (best && r.exact_title && score(best) < 100) return r.aliases ? byAlias(res.slice(0, 10), r.title) : null;
     return best?.id ?? null;
   }
   return null;
+}
+
+// Files can be named after a season ("Harry Potter and the Philosopher's Stone" is season 1
+// of "Harry Potter") or another official title ("The Office US"): still an exact match.
+async function byAlias(candidates, title) {
+  const hits = await Promise.all(candidates.map(async (c) => {
+    const [d, alt] = await Promise.all([tmdb.showDetails(c.id), tmdb.altTitles(c.id)]);
+    return [...(d.seasons || []).map((s) => s.name), ...(alt.results || []).map((a) => a.title)].some((n) => sameTitle(n, title));
+  }));
+  const ids = candidates.filter((_, i) => hits[i]).map((c) => c.id);
+  return ids.length === 1 ? ids[0] : null; // "CSI" is another title of several shows: skip it
 }
 
 // Find an episode by its name. `season` is a real season number; `hint` (Netflix's
@@ -227,4 +240,4 @@ function createImporter({ ensureTracked, ensureSynced, today, onChange }) {
   return { importRows };
 }
 
-module.exports = { createImporter, csvRows, parseEp, matchByTitle, norm, onlyTried };
+module.exports = { createImporter, resolveShow, csvRows, parseEp, matchByTitle, norm, sameTitle, onlyTried };
