@@ -14,10 +14,11 @@ const sync = require("./sync");
 const taste = require("./taste");
 const { route, httpError, num, createServer } = require("./http");
 const { yearReview } = require("./year");
-const { comingSoon, weeklyPicks, wellTravelled, recommendations, remember, seenFeatures, passedTitles, sameTitle, SKIP_GENRES } = require("./recommend");
+const { comingSoon, weeklyPicks, wellTravelled, watchedLanguages, recommendations, remember, seenFeatures, passedTitles, sameTitle, SKIP_GENRES } = require("./recommend");
 const { createImporter, csvRows } = require("./importer");
 const plex = require("./plex");
 const jellyfin = require("./jellyfin");
+const putio = require("./putio");
 
 // First run with a key in .env: move it into the DB so the packaged app has it.
 if (!settings.get("tmdb_api_key") && process.env.TMDB_API_KEY && !process.env.TMDB_API_KEY.includes("paste_your")) {
@@ -497,6 +498,13 @@ route("POST", "/api/jellyfin/connect", async ({ body }) => { const r = await jel
 route("POST", "/api/jellyfin/sync", async () => { const r = await jellyfin.syncNow().finally(jellyfinBump); return r; });
 route("DELETE", "/api/jellyfin", async () => { const r = await jellyfin.disconnect(); jellyfinBump(); return r; });
 
+// ---- put.io (server/putio.js): videos marked as played in a put.io account
+const putioBump = () => sse("putio", putio.status());
+route("GET", "/api/putio", () => putio.status());
+route("POST", "/api/putio/connect", async ({ body }) => { const r = await putio.connect(body); putioBump(); return r; });
+route("POST", "/api/putio/sync", async () => { const r = await putio.syncNow().finally(putioBump); return r; });
+route("DELETE", "/api/putio", () => { const r = putio.disconnect(); putioBump(); return r; });
+
 route("GET", "/api/history", ({ query }) => {
   const limit = Math.min(200, Number(query.get("limit")) || 60);
   return Q.history.all({ before: query.get("before") || null, limit }).map((r) => ({
@@ -552,17 +560,30 @@ route("GET", "/api/search", async ({ query }) => {
   return mapTmdbList(r.results);
 });
 
+// TMDB network ids
+const PLATFORMS = [[213, "Netflix"], [49, "HBO"], [2552, "Apple TV"], [1024, "Prime Video"], [2739, "Disney+"], [453, "Hulu"], [4330, "Paramount+"], [3353, "Peacock"]];
 route("GET", "/api/explore", async () => {
   // several pages per shelf: after filtering out news/talk/soaps and what you've passed on, one page isn't enough
   const pages = (fn, n) => Promise.all(Array.from({ length: n }, (_, i) => fn(i + 1).catch(() => ({ results: [] }))))
     .then((ps) => { const seen = new Set(); return ps.flatMap((p) => p.results || []).filter((r) => !seen.has(r.id) && seen.add(r.id)); });
-  const [trending, popular, topRated] = await Promise.all([pages(tmdb.trending, 2), pages(tmdb.popular, 4), pages(tmdb.topRated, 3)]);
-  const shelf = (list) => mapTmdbList(list, { hideTracked: true, curate: true }).slice(0, 20);
+  // TMDB's charts count page views worldwide, so they fill up with decades-old soaps and shows nobody
+  // has rated. Keep to the languages you watch, and to shows enough people have voted on and liked.
+  const languages = watchedLanguages();
+  const shelf = (list, minVotes) => mapTmdbList(list.filter((r) => r.poster_path && r.vote_count >= minVotes && r.vote_average >= 6.5 && (!languages.size || languages.has(r.original_language))),
+    { hideTracked: true, curate: true }).slice(0, 20);
+  const from = sync.localDate(new Date(Date.now() - 365 * 86400_000)); // on in the last year: between seasons still counts
+  const [trending, topRated, ...platforms] = await Promise.all([pages(tmdb.trending, 10), pages(tmdb.topRated, 15),
+    ...PLATFORMS.map(([id]) => pages((page) => tmdb.popularOn(id, from, page), 5))]);
+  const top = shelf(trending, 20), seen = new Set(top.map((x) => x.id)), popular = [];
+  // one from each platform in turn, so no single one takes over the row
+  const queues = platforms.map((list, i) => shelf(list, 75).map((x) => ({ ...x, platform: PLATFORMS[i][1] })));
+  for (let round = 0; round < 20 && popular.length < 24; round++)
+    for (const q of queues) { const x = q[round]; if (x && !seen.has(x.id)) { seen.add(x.id); popular.push(x); } }
   return {
     weekly: wellTravelled(), // new shows lead, and older picks come a few a week
-    trending: shelf(trending),
-    popular: shelf(popular),
-    top_rated: shelf(topRated),
+    trending: top,
+    popular,
+    top_rated: shelf(topRated, 300),
   };
 });
 
@@ -632,6 +653,7 @@ route("GET", "/api/settings", () => {
     sync: sync.status(),
     plex: plex.status(),
     jellyfin: jellyfin.status(),
+    putio: putio.status(),
     version: require("../package.json").version,
   };
 });
@@ -730,6 +752,7 @@ function start({ port = Number(process.env.PORT ?? 4321), host = process.env.TVT
       sync.start();
       plex.start({ importRows: (rows) => importer.importRows(rows), onChange: plexBump });
       jellyfin.start({ importRows: (rows) => importer.importRows(rows), onChange: jellyfinBump });
+      putio.start({ importRows: (rows) => importer.importRows(rows), onChange: putioBump });
       setTimeout(async () => {
         await taste.backfillDismissed().catch(() => {});
         // themes and networks: about a minute the first time for a long history, then next to nothing

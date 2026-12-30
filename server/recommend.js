@@ -248,6 +248,9 @@ async function weeklyPicks({ version = 0 } = {}) {
   const gone = new Set([...stmt.allTrackedShowIds.all().map((r) => r.id), ...stmt.dismissedShowIds.all().map((r) => r.show_id)]), passed = passedTitles();
   return saved.items.filter((s) => !gone.has(s.id) && !passed.has(sameTitle(s.name)));
 }
+// The languages you watch: a handful of shows, not a one-off. Empty when there's too little to tell.
+const watchedLanguages = () => new Set(db.prepare(`SELECT original_language l FROM shows WHERE list_status IN ('following', 'archived')
+  AND COALESCE(rating, 2) > 1 AND original_language IS NOT NULL GROUP BY 1 HAVING COUNT(*) >= 3`).all().map((r) => r.l));
 let soonMemo = { v: -1, t: 0, data: null };
 async function comingSoon({ version = 0 } = {}) {
   if (soonMemo.data && soonMemo.v === version && Date.now() - soonMemo.t < MEMO_MS) return soonMemo.data;
@@ -255,8 +258,7 @@ async function comingSoon({ version = 0 } = {}) {
   if (!model.nPos) return [];
   const from = day(-NEW_DAYS), to = day(SOON_DAYS);
   const tracked = new Set(stmt.allTrackedShowIds.all().map((r) => r.id)), dismissed = new Set(stmt.dismissedShowIds.all().map((r) => r.show_id)), passed = passedTitles();
-  const languages = new Map(); // the ones you watch: a handful of shows, not a one-off
-  for (const s of db.prepare(`SELECT original_language l, COUNT(*) n FROM shows WHERE list_status IN ('following', 'archived') AND COALESCE(rating, 2) > 1 AND original_language IS NOT NULL GROUP BY 1`).all()) if (s.n >= 3) languages.set(s.l, s.n);
+  const languages = watchedLanguages();
   const found = new Map(), failures = [];
   const add = (r, maker) => {
     if (languages.size && !languages.has(r.original_language)) return;
@@ -290,4 +292,4 @@ async function comingSoon({ version = 0 } = {}) {
   return data;
 }
 
-module.exports = { comingSoon, weeklyPicks, wellTravelled, recommendations, passedTitles, sameTitle, isVersion, diversify, remember, seenFeatures, SKIP_GENRES, GENRE_NAMES };
+module.exports = { comingSoon, watchedLanguages, weeklyPicks, wellTravelled, recommendations, passedTitles, sameTitle, isVersion, diversify, remember, seenFeatures, SKIP_GENRES, GENRE_NAMES };

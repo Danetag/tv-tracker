@@ -140,7 +140,9 @@ module.exports = {
   logoUrl: img("w92"),
   search: (query) => tmdb("/search/tv", { query, include_adult: false }, TTL.search),
   trending: (page = 1) => tmdb("/trending/tv/week", page > 1 ? { page } : {}, TTL.discover),
-  popular: (page = 1) => tmdb("/tv/popular", { page }, TTL.discover),
+  // a platform's own shows with episodes since `from`, most popular first (no wrestling or award ceremonies)
+  popularOn: (network, from, page = 1) =>
+    tmdb("/discover/tv", { with_networks: network, "air_date.gte": from, "vote_count.gte": 20, without_keywords: "191498|204045", sort_by: "popularity.desc", page }, TTL.discover),
   topRated: (page = 1) => tmdb("/tv/top_rated", { page }, TTL.discover),
   // details for untracked shows (tracked ones live in the episodes table)
   showDetails: (id) => tmdb(`/tv/${id}`, { append_to_response: "watch/providers" }, TTL.show),
@@ -148,6 +150,7 @@ module.exports = {
   // uncached variants used by the sync engine, which owns its own freshness
   showDetailsFresh: (id) => tmdbFetch(`/tv/${id}`, { append_to_response: "watch/providers" }),
   seasonFresh: (id, n) => tmdbFetch(`/tv/${id}/season/${n}`),
+  altTitles: (id) => tmdb(`/tv/${id}/alternative_titles`, {}, TTL.find),
   findByTvdbId: (tvdbId) => tmdb(`/find/${tvdbId}`, { external_source: "tvdb_id" }, TTL.find),
   findByImdbId: (imdbId) => tmdb(`/find/${imdbId}`, { external_source: "imdb_id" }, TTL.find),
   recommendations: (id, page = 1) => tmdb(`/tv/${id}/recommendations`, page > 1 ? { page } : {}, TTL.recommend),
