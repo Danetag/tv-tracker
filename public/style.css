@@ -178,6 +178,7 @@ h2.section .push { margin-left: auto; }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: 0.45; cursor: default; transform: none; }
 .btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.btn svg.play { fill: currentColor; stroke-width: 1.5; }
 .btn.primary { background: var(--tally); border-color: var(--tally); color: var(--tally-ink); }
 .btn.primary:hover { background: var(--tally-hover); border-color: var(--tally-hover); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--paper-dim); }
@@ -269,6 +270,8 @@ select.select:focus, input.input:focus { border-color: var(--tally); }
   background: rgba(10, 12, 24, 0.86); border-color: rgba(236, 231, 220, 0.38); color: var(--paper); }
 .ep-card .check:hover { border-color: var(--tally); color: var(--tally); }
 .ep-card .check.on { background: var(--tally); border-color: var(--tally); color: var(--tally-ink); opacity: 1; }
+.ep-card .ph .btn { position: absolute; left: 8px; bottom: 8px; z-index: 1; height: 38px; background: rgba(10, 12, 24, 0.86); border-color: rgba(236, 231, 220, 0.38); }
+.ep-card .ph .btn:hover { border-color: var(--tally); color: var(--tally); }
 .ep-card .show { margin-top: 11px; font: 600 var(--t-lead)/1.15 var(--display); }
 .ep-card .title { display: flex; align-items: center; gap: 7px; color: var(--paper-dim); font-size: var(--t-body); margin-top: 6px; }
 .ep-card .title .code { flex-shrink: 0; }

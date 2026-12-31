@@ -19,6 +19,7 @@ const { createImporter, csvRows } = require("./importer");
 const plex = require("./plex");
 const jellyfin = require("./jellyfin");
 const putio = require("./putio");
+const streaming = require("./streaming");
 
 // First run with a key in .env: move it into the DB so the packaged app has it.
 if (!settings.get("tmdb_api_key") && process.env.TMDB_API_KEY && !process.env.TMDB_API_KEY.includes("paste_your")) {
@@ -32,7 +33,7 @@ const epKey = (s, e) => s * 100000 + e;
 // Library version: bumped on every change to what's tracked/dismissed, so the
 // memoised recommendation list knows when to recompute.
 let libVersion = 0;
-const bump = () => { libVersion++; sse("library", { v: libVersion }); };
+const bump = () => { libVersion++; sse("library", { v: libVersion }); streaming.later(); };
 
 // ---------------------------------------------------------------- queries
 
@@ -64,7 +65,7 @@ const Q = {
       SELECT show_id, MAX(season_number * 100000 + episode_number) AS k, MAX(watched_at) AS last_at
       FROM watched_episodes WHERE season_number > 0 GROUP BY show_id
     )
-    SELECT e.show_id, s.name AS show_name, s.poster_path, s.backdrop_path, s.runtime AS show_runtime,
+    SELECT e.show_id, s.name AS show_name, s.poster_path, s.backdrop_path, s.providers, s.runtime AS show_runtime,
            MIN(e.season_number * 100000 + e.episode_number) AS k,
            e.season_number, e.episode_number, e.name, e.overview, e.air_date, e.runtime,
            COUNT(*) AS remaining, l.last_at, (l.k IS NOT NULL) AS started
@@ -165,6 +166,12 @@ const libraryFor = (id) => {
   return r ? libraryRow(r) : null;
 };
 
+// Your own file on put.io first (that very episode), else the show's page on a service you have
+function playFor(r) {
+  const url = putio.playUrl(r.show_id, r.season_number, r.episode_number);
+  return url ? { url, on: "put.io" } : streaming.playOn(r.show_id, json(r.providers)?.list);
+}
+
 function upNextRow(r) {
   return {
     show_id: r.show_id,
@@ -181,6 +188,7 @@ function upNextRow(r) {
     remaining: r.remaining,
     started: !!r.started,
     last_at: r.last_at,
+    play: playFor(r),
     sort: [r.last_at ? r.last_at.slice(0, 10) : "", r.air_date].sort().pop(),
   };
 }
@@ -299,7 +307,7 @@ async function showDetail(id) {
       networks: json(row.networks) || [],
       runtime: row.runtime,
       vote_average: row.vote_average,
-      providers: providers && { link: providers.link, list: providers.list.map((p) => ({ name: p.name, logo: tmdb.logoUrl(p.logo) })) },
+      providers: providers && { link: providers.link, list: providers.list.slice(0, 4).map((p) => ({ name: p.name, logo: tmdb.logoUrl(p.logo) })) },
       seasons: stmt.seasonsForShow.all(id).map((s) => seasonOut(s.season_number, s.name, bySeason.get(s.season_number) || [], watchedMap)),
     };
   }
@@ -503,7 +511,24 @@ const putioBump = () => sse("putio", putio.status());
 route("GET", "/api/putio", () => putio.status());
 route("POST", "/api/putio/connect", async ({ body }) => { const r = await putio.connect(body); putioBump(); return r; });
 route("POST", "/api/putio/sync", async () => { const r = await putio.syncNow().finally(putioBump); return r; });
-route("DELETE", "/api/putio", () => { const r = putio.disconnect(); putioBump(); return r; });
+route("DELETE", "/api/putio", () => { const r = putio.disconnect(); putioBump(); bump(); return r; });
+// Videos came or went: refresh Up next, and announce a new one if it's the episode you're waiting for
+function putioFiles(arrived) {
+  bump();
+  if (settings.get("notify_putio", "1") !== "1") return;
+  const recent = new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10);
+  const ready = arrived
+    .map((a) => ({ a, n: upNextFor(a.show_id) }))
+    .filter(({ a, n }) => n && n.season_number === a.season_number && n.episode_number === a.episode_number && (n.started || n.air_date >= recent))
+    .map(({ n }) => ({ show_id: n.show_id, show_name: n.show_name, season_number: n.season_number, episode_number: n.episode_number }));
+  if (ready.length) process.parentPort?.postMessage({ type: "putio-ready", episodes: ready }); // the app shows it, window open or not
+}
+
+// ---- streaming services (server/streaming.js): which ones you have, for Play buttons
+route("POST", "/api/streaming", ({ body }) => {
+  if (!Array.isArray(body.services)) throw httpError(400, "Send { services: [...] }");
+  return streaming.choose(body.services);
+});
 
 route("GET", "/api/history", ({ query }) => {
   const limit = Math.min(200, Number(query.get("limit")) || 60);
@@ -649,11 +674,13 @@ route("GET", "/api/settings", () => {
     key_hint: tmdb.hasKey() ? "••••" + key.slice(-4) : null,
     region: settings.get("region", "US"),
     notify: settings.get("notify", "1") === "1",
+    notify_putio: settings.get("notify_putio", "1") === "1",
     db_path: DB_PATH,
     sync: sync.status(),
     plex: plex.status(),
     jellyfin: jellyfin.status(),
     putio: putio.status(),
+    streaming: streaming.list(),
     version: require("../package.json").version,
   };
 });
@@ -678,6 +705,7 @@ route("POST", "/api/settings", async ({ body }) => {
     sync.syncAll().catch(() => {});
   }
   if (typeof body.notify === "boolean") settings.set("notify", body.notify ? "1" : "0");
+  if (typeof body.notify_putio === "boolean") settings.set("notify_putio", body.notify_putio ? "1" : "0");
   return { ok: true };
 });
 
@@ -752,7 +780,8 @@ function start({ port = Number(process.env.PORT ?? 4321), host = process.env.TVT
       sync.start();
       plex.start({ importRows: (rows) => importer.importRows(rows), onChange: plexBump });
       jellyfin.start({ importRows: (rows) => importer.importRows(rows), onChange: jellyfinBump });
-      putio.start({ importRows: (rows) => importer.importRows(rows), onChange: putioBump });
+      streaming.start({ onChange: bump });
+      putio.start({ importRows: (rows) => importer.importRows(rows), onChange: putioBump, onFiles: putioFiles });
       setTimeout(async () => {
         await taste.backfillDismissed().catch(() => {});
         // themes and networks: about a minute the first time for a long history, then next to nothing

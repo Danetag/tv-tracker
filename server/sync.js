@@ -16,7 +16,7 @@ function providersFrom(details) {
   const region = settings.get("region", "US");
   const r = details["watch/providers"]?.results?.[region];
   if (!r) return null;
-  const list = (r.flatrate || r.free || r.ads || []).slice(0, 4).map((p) => ({ name: p.provider_name, logo: p.logo_path }));
+  const list = (r.flatrate || r.free || r.ads || []).slice(0, 12).map((p) => ({ name: p.provider_name, logo: p.logo_path }));
   return JSON.stringify({ link: r.link || null, list });
 }
 

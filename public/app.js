@@ -78,6 +78,7 @@ const ICON = {
   plus: `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`,
   x: `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>`,
   ext: `<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>`,
+  play: `<svg class="play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>`,
   star: `<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/></svg>`,
   back: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg>`,
 };
@@ -326,16 +327,22 @@ function renderUpNext(_, t) {
   swr(["/api/up-next", "/api/calendar?days=14"], t, paintUpNext, skelHead("Up next") + skelCards(5, "ep-grid"));
 }
 
+// Opens the episode on put.io, or the show's page on a streaming service
+const playButton = (e) => e?.play
+  ? `<a class="btn sm" href="${esc(e.play.url)}" target="_blank" rel="noopener" title="Open on ${esc(e.play.on)}" aria-label="Play ${esc(e.show_name)} on ${esc(e.play.on)}">${ICON.play}Play</a>` : "";
+
 function epCard(e) {
   const sub = [
+    e.play ? `On ${e.play.on}` : "",
     e.remaining > 1 ? `${e.remaining} left` : "last one",
     fmt.runtime(e.runtime),
-    e.air_date ? fmt.rel(e.air_date) : "",
+    e.air_date && !e.play ? fmt.rel(e.air_date) : "",
   ].filter(Boolean).join(" · ");
   return `
     <article class="ep-card" data-go="#show/${e.show_id}" data-show="${e.show_id}" data-key="${e.show_id}" tabindex="0">
       <div class="ph">${e.poster_large ? `<img src="${esc(e.poster_large)}" alt="" loading="lazy" decoding="async">` : `<div class="ph-name">${esc(e.show_name)}</div>`}
         ${justPremiered(e) ? `<span class="badge hot">New</span>` : ""}
+        ${playButton(e)}
         <button class="check" data-action="upnext-watch" data-show-id="${e.show_id}" data-s="${e.season_number}" data-e="${e.episode_number}"
           title="Mark S${pad(e.season_number)}E${pad(e.episode_number)} watched" aria-label="Mark ${esc(e.show_name)} S${e.season_number} E${e.episode_number} watched">${ICON.check}</button>
       </div>
@@ -373,8 +380,8 @@ function paintUpNext(list, soon) {
       <div class="strip">${fresh.map((e) => `
         <div class="strip-item" data-go="#show/${e.show_id}" data-show="${e.show_id}" tabindex="0">
           ${img(e.poster, "", { w: 44, h: 66 })}
-          <div class="grow"><div class="t">${esc(e.show_name)}</div><div class="s">${plural(e.remaining, "episode")}</div></div>
-          <button class="btn sm" data-action="upnext-watch" data-show-id="${e.show_id}" data-s="${e.season_number}" data-e="${e.episode_number}">Watched E1</button>
+          <div class="grow"><div class="t">${esc(e.show_name)}</div><div class="s">${plural(e.remaining, "episode")}${e.play ? ` · On ${esc(e.play.on)}` : ""}</div></div>
+          ${playButton(e) || `<button class="btn sm" data-action="upnext-watch" data-show-id="${e.show_id}" data-s="${e.season_number}" data-e="${e.episode_number}">Watched E1</button>`}
         </div>`).join("")}</div>`;
   }
   view.innerHTML = head + body;
@@ -1094,6 +1101,7 @@ function paintSide() {
       <div class="faint" style="font-size:11px">${p.left ? `${plural(p.left, "episode")} left${p.leftMin ? ` · ~${hours ? `${hours}h ` : ""}${mins}m` : ""}` : p.aired ? "All caught up" : "Nothing has aired yet"}</div>
     </div>
     ${nu ? `<div class="side-card"><h3>Up next</h3><div class="next-up"><div class="grow">${code(nu.s, nu.e.episode_number)}<div class="t">${esc(nu.e.name || "TBA")}</div></div>
+      ${s.up_next && nu.s === s.up_next.season_number && nu.e.episode_number === s.up_next.episode_number ? playButton(s.up_next) : ""}
       <button class="check" data-action="ep-toggle" data-s="${nu.s}" data-e="${nu.e.episode_number}" title="Mark watched" aria-label="Mark next episode watched">${ICON.check}</button></div></div>` : ""}
     ${soon ? `<div class="side-card"><h3>Next airing</h3><div class="next-up"><div class="grow">${code(soon.s, soon.e.episode_number)}<div class="t">${esc(soon.e.name || "TBA")}</div>
       <div class="faint" style="font-size:11px;margin-top:4px">${esc(fmt.when(soon.e.air_date))}</div></div></div></div>` : ""}
@@ -1528,8 +1536,12 @@ function paintSettings(st, dismissed) {
           <span class="faint" id="settings-sync">${esc(syncLabel(sync))}</span></div>`)}
       ${setting("Region", "Sets the streaming services in “Where to watch”.",
         dropdown("region", REGIONS.map((r) => [r, regionName(r)]).sort((a, b) => a[1].localeCompare(b[1])), st.region, { label: "Region" }))}
+      ${setting("Your streaming services", "Adds a Play button in Up next that opens the show there. Links come from Wikidata.",
+        `<div class="chips">${st.streaming.map((s) => `<button class="chip ${s.on ? "on" : ""}" data-action="streaming" data-key="${s.key}" aria-pressed="${s.on}">${esc(s.name)}</button>`).join("")}</div>`)}
       ${setting("Airing-today notification", "Once a day, lists the episodes airing for shows you follow.",
         `<label class="toggle"><input type="checkbox" data-change="notify" ${st.notify ? "checked" : ""} aria-label="Airing-today notification"><i></i></label>`)}
+      ${st.putio?.connected ? setting("Ready on put.io notification", "When the next episode of a show you're watching arrives there.",
+        `<label class="toggle"><input type="checkbox" data-change="notify-putio" ${st.notify_putio ? "checked" : ""} aria-label="Ready on put.io notification"><i></i></label>`) : ""}
       <section class="setting" id="plex-setting">${plexSetting(st.plex)}</section>
       <section class="setting" id="jellyfin-setting">${jellyfinSetting(st.jellyfin)}</section>
       <section class="setting" id="putio-setting">${putioSetting(st.putio)}</section>
@@ -1773,6 +1785,13 @@ document.addEventListener("submit", async (e) => {
 const settingFailed = (e) => { fail(e); route(); };
 changeHandlers.region = (el) => post("/api/settings", { region: el.value }).catch(settingFailed);
 changeHandlers.year = (el) => go(`#year/${el.value}`);
+actions.streaming = (btn) => {
+  btn.classList.toggle("on");
+  btn.setAttribute("aria-pressed", btn.classList.contains("on"));
+  const services = [...btn.parentElement.querySelectorAll(".on")].map((b) => b.dataset.key);
+  return post("/api/streaming", { services }).catch(settingFailed);
+};
+changeHandlers["notify-putio"] = (el) => post("/api/settings", { notify_putio: el.checked }).catch(settingFailed);
 changeHandlers.notify = (el) => post("/api/settings", { notify: el.checked }).catch(settingFailed);
 changeHandlers.restore = async (el) => {
   const file = el.files[0];

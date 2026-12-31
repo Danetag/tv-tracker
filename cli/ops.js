@@ -85,7 +85,7 @@ const ops = [
     run: async () =>
       (await get("/api/up-next")).map((u) => ({
         show_id: u.show_id, show: u.show_name, next: ep(u.season_number, u.episode_number),
-        title: u.name, aired: u.air_date, runtime: u.runtime, left: u.remaining, last_watched_at: u.last_at,
+        title: u.name, aired: u.air_date, runtime: u.runtime, left: u.remaining, last_watched_at: u.last_at, ...(u.play ? { play_on: u.play.on, play_url: u.play.url } : {}),
       })),
   },
   {

@@ -63,6 +63,7 @@ test("a season's name or another official title finds the show; a lookalike does
 });
 
 test("connect, sync, sync again, disconnect", async (t) => {
+  t.mock.method(require("../server/tmdb"), "search", async () => ({ results: [] }));
   const video = (id, name, start_from, first_accessed_at = null) => ({ id, name, file_type: "VIDEO", start_from, first_accessed_at });
   const folder = (id, name, folder_type = "REGULAR") => ({ id, name, file_type: "FOLDER", folder_type });
   const tree = {
@@ -96,8 +97,10 @@ test("connect, sync, sync again, disconnect", async (t) => {
   t.after(() => fake.close());
 
   db.prepare("INSERT INTO shows (id, name, first_air_date) VALUES (95396, 'Severance', '2022-02-17')").run();
+  const arrived = [];
+  const play = (s, e) => putio.playUrl(95396, s, e);
   let imported = [], answer = () => ({ ok: true });
-  putio.start({ base: `http://127.0.0.1:${fake.address().port}`, importRows: async (rows) => {
+  putio.start({ base: `http://127.0.0.1:${fake.address().port}`, onFiles: (a) => arrived.push(a), importRows: async (rows) => {
     imported.push(...rows);
     const results = rows.map(answer);
     return { added: 0, episodes_marked: rows.reduce((n, r) => n + r.episodes.length, 0), failed: results.filter((r) => !r.ok).length, results };
@@ -143,6 +146,23 @@ test("connect, sync, sync again, disconnect", async (t) => {
   await sync();
   assert.deepEqual(putio.status().last_result.skipped, ["Obscure Thing"]);
 
+  // what's there to play: every episode, played or not; only later arrivals are announced
+  assert.equal(play(1, 2), "https://app.put.io/files/2?autostart=1");
+  assert.equal(play(1, 4), null);
+  assert.deepEqual(arrived, [[]], "nothing is announced at the first check, or when nothing changed");
+  tree[0].push({ ...video(20, "Severance.S01E04.720p.mkv", 0), size: 5 }, { ...video(21, "Severance.S01E04.1080p.mkv", 0), size: 9 });
+  await sync();
+  assert.deepEqual(arrived.pop(), [{ show_id: 95396, season_number: 1, episode_number: 4 }]);
+  assert.equal(play(1, 4), "https://app.put.io/files/21?autostart=1", "the larger copy");
+  tree[0].find((f) => f.id === 20).start_from = 600;
+  await sync();
+  assert.deepEqual(arrived.pop(), [], "another copy isn't a new episode");
+  assert.equal(play(1, 4), "https://app.put.io/files/20?autostart=1", "the copy already started");
+  tree[0] = tree[0].filter((f) => f.id !== 20 && f.id !== 21);
+  await sync();
+  assert.equal(play(1, 4), null, "deleted files drop out");
+
   assert.ok(calls.every((c) => c.startsWith("GET ") || c === "POST /files/list/continue"), "put.io is only read");
   assert.equal(putio.disconnect().connected, false);
+  assert.equal(play(1, 2), null);
 });

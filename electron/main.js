@@ -48,6 +48,7 @@ function startServer() {
     server.on("message", (m) => {
       if (m?.type === "ready") resolve((serverPort = m.port));
       if (m?.type === "error") reject(new Error(m.message));
+      if (m?.type === "putio-ready") putioReady(m.episodes);
     });
     server.on("exit", (code) => {
       server = null;
@@ -231,13 +232,22 @@ ipcMain.on("badge", (e, n) => {
   if (isMac) app.dock?.setBadge(count ? String(count) : "");
   else app.setBadgeCount(count);
 });
-ipcMain.on("notify", (e, msg) => {
-  if (!fromApp(e) || !Notification.isSupported() || !msg || typeof msg !== "object") return;
+function notify(msg) {
+  if (!Notification.isSupported()) return;
   const n = new Notification({ title: text(msg.title, 120), body: text(msg.body, 400), silent: false });
   const hash = text(msg.hash, 200);
   if (/^#[\w/%-]*$/.test(hash)) n.on("click", () => go(hash));
   n.show();
+}
+ipcMain.on("notify", (e, msg) => {
+  if (fromApp(e) && msg && typeof msg === "object") notify(msg);
 });
+// from the server: the next episode of something you're watching arrived on put.io
+function putioReady(list) {
+  const name = (e) => `${e.show_name} S${String(e.season_number).padStart(2, "0")}E${String(e.episode_number).padStart(2, "0")}`;
+  if (list.length === 1) return notify({ title: "Ready on put.io", body: name(list[0]), hash: "#up-next" });
+  notify({ title: `Ready on put.io: ${list.length} episodes`, body: list.slice(0, 4).map(name).join(", ") + (list.length > 4 ? ` +${list.length - 4} more` : ""), hash: "#up-next" });
+}
 
 app.on("second-instance", () => {
   if (!win) createWindow();
