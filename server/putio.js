@@ -4,22 +4,27 @@
 // second to resume from. All of its own apps share this. It has no play history or
 // watch dates, so every 15 minutes (and on demand) we list the account's folders, pick
 // out newly played videos, read show/season/episode from their names, and hand them to
-// the importer. Only GETs and list calls: nothing on put.io is ever changed.
+// the importer. The same listing tells Up next which episodes are there to play.
+// Only GETs and list calls: nothing on put.io is ever changed.
 //
 // Sign-in: an OAuth token the user creates on put.io and pastes in Settings.
 const { settings, db } = require("./db");
-const { sameTitle } = require("./importer");
+const { sameTitle, resolveShow } = require("./importer");
 
 const EVERY = 15 * 60 * 1000;
 const RETRY_FOR = 3 * 24 * 3600 * 1000; // keep trying an episode TMDB doesn't list yet
 const MAX_FOLDERS = 3000;
+const NEW_TITLES = 80; // names looked up on TMDB per check; the rest wait for the next one
+const LOOKUP_AGAIN = 7 * 24 * 3600 * 1000; // for names that matched no show
 const S = {
   token: "putio_token", user: "putio_user", remembers: "putio_remembers",
   handled: "putio_handled", since: "putio_since", last: "putio_last_sync", result: "putio_last_result",
+  files: "putio_files", titles: "putio_titles",
 };
 
 let importRows = null; // injected: importer.importRows
 let onChange = () => {}; // injected: tells open pages the status changed
+let onFiles = () => {}; // injected: called with the episodes that just arrived
 let state = { running: false, error: null };
 let timer = null;
 let base = "https://api.put.io/v2";
@@ -110,6 +115,7 @@ async function connect({ token }) {
 
 function disconnect() {
   for (const k of Object.values(S)) settings.set(k, null);
+  files = null;
   state.error = null;
   if (timer) { clearInterval(timer); timer = null; }
   return status();
@@ -159,6 +165,69 @@ function trackedId({ title, year }) {
   return hits.length === 1 ? hits[0].id : null;
 }
 
+// ---- what's there to play ---------------------------------------------------------------
+
+const epKey = (season, episode) => season * 100000 + episode;
+let files = null; // { show id: { episode key: put.io file id } }, null until read from settings
+const filesNow = () => (files ??= json(S.files, {}));
+
+// Where to play an episode, if its video is on put.io. put.io's own web app uses this address.
+function playUrl(showId, season, episode) {
+  const id = filesNow()[showId]?.[epKey(season, episode)];
+  return id ? `https://app.put.io/files/${id}?autostart=1` : null;
+}
+
+// Match every video to a show and remember where it is. Returns the episodes that weren't
+// there at the last check (none the first time: everything would look new).
+async function indexFiles(videos, token) {
+  const titles = json(S.titles, {}), seen = {}, found = new Map();
+  for (const f of videos) {
+    const ep = parseName(f.name, f.folders);
+    if (!ep) continue;
+    const key = `${ep.title.toLowerCase()}|${ep.year || ""}`;
+    if (!found.has(key)) found.set(key, { ep, files: [] });
+    found.get(key).files.push({ f, ep });
+  }
+  // a show already in the library needs no lookup; other names are looked up once
+  const lookups = [];
+  for (const [key, x] of found) {
+    x.id = trackedId(x.ep);
+    if (x.id) continue;
+    const known = titles[key];
+    if (known && (known.id || Date.now() - known.at < LOOKUP_AGAIN)) { seen[key] = known; x.id = known.id; }
+    else if (lookups.length < NEW_TITLES) lookups.push([key, x]);
+  }
+  while (lookups.length) {
+    await Promise.all(lookups.splice(0, 4).map(async ([key, x]) => {
+      try {
+        x.id = await resolveShow({ title: x.ep.title, year: x.ep.year, exact_title: true, aliases: true });
+        seen[key] = { id: x.id, at: Date.now() };
+      } catch {} // TMDB unreachable: try again at the next check
+    }));
+  }
+  if (settings.get(S.token) !== token) return []; // disconnected meanwhile
+
+  const next = {}, best = {};
+  for (const { id, files: list } of found.values()) {
+    if (!id) continue;
+    for (const { f, ep } of list) for (const n of ep.episodes) {
+      const k = epKey(ep.season, n), b = best[`${id}|${k}`];
+      // several copies: the one already started, else the largest
+      const better = !b || (f.start_from > 1) - (b.start_from > 1) || (f.size || 0) - (b.size || 0);
+      if (better === true || better > 0) { best[`${id}|${k}`] = f; (next[id] ??= {})[k] = f.id; }
+    }
+  }
+  const first = settings.get(S.files) == null, before = filesNow();
+  const changed = JSON.stringify(before) !== JSON.stringify(next);
+  settings.set(S.titles, JSON.stringify(seen));
+  settings.set(S.files, JSON.stringify(next));
+  files = next;
+  const arrived = [];
+  if (!first) for (const id in next) for (const k in next[id]) if (!before[id]?.[k]) arrived.push({ show_id: Number(id), season_number: Math.floor(k / 100000), episode_number: k % 100000 });
+  if (changed) onFiles(arrived);
+  return arrived;
+}
+
 async function syncNow() {
   if (!connected()) throw fail(400, "put.io isn't connected.");
   if (state.running) return status();
@@ -167,7 +236,8 @@ async function syncNow() {
   const token = settings.get(S.token);
   try {
     const { prefs } = await readAccount(token);
-    const videos = (await allVideos()).filter((f) => played(f, prefs.played_threshold_percent));
+    const all = await allVideos();
+    const videos = all.filter((f) => played(f, prefs.played_threshold_percent));
     if (settings.get(S.token) !== token) return status(); // disconnected meanwhile
 
     // file id → 1 once dealt with, or { at, since } while we can't place it yet. Remembering
@@ -206,6 +276,8 @@ async function syncNow() {
       });
     }
     if (settings.get(S.token) !== token) return status();
+    await indexFiles(all, token); // after the check-offs, so "next episode" is up to date
+    if (settings.get(S.token) !== token) return status();
     settings.set(S.handled, JSON.stringify(handled)); // files gone or unplayed drop out here
     settings.set(S.since, now);
     settings.set(S.last, Date.now());
@@ -243,6 +315,7 @@ function schedule() {
 function start(deps) {
   importRows = deps.importRows;
   if (deps.onChange) onChange = deps.onChange;
+  if (deps.onFiles) onFiles = deps.onFiles;
   if (deps.base) base = deps.base; // tests
   if (connected()) {
     schedule();
@@ -250,4 +323,4 @@ function start(deps) {
   }
 }
 
-module.exports = { start, connect, disconnect, syncNow, status, parseName };
+module.exports = { start, connect, disconnect, syncNow, status, parseName, playUrl };
